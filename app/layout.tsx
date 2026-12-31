@@ -1,14 +1,9 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, Plus_Jakarta_Sans } from "next/font/google";
+import { Inter } from "next/font/google";
 import "./globals.css";
 import { ToastProvider } from "@/components/toast-provider";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-sans" });
-const plusJakarta = Plus_Jakarta_Sans({
-  subsets: ["latin"],
-  variable: "--font-display",
-  weight: ["600", "700", "800"],
-});
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -70,7 +65,7 @@ export default function RootLayout({
         />
       </head>
       <body
-        className={`${inter.variable} ${plusJakarta.variable} antialiased bg-background text-foreground font-sans min-h-screen`}
+        className={`${inter.variable} antialiased bg-background text-foreground font-sans min-h-screen`}
       >
         <ToastProvider>{children}</ToastProvider>
       </body>

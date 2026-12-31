@@ -46,7 +46,9 @@ export default function LoginPage() {
             if (res.ok) {
                 const data = await res.json();
                 setAuthSession(data);
-                router.push(getDashboardPathForRole(data.role));
+                const hasBookingDraft =
+                    data.role === "homeowner" && !!sessionStorage.getItem("edger_booking_draft");
+                router.push(hasBookingDraft ? "/request" : getDashboardPathForRole(data.role));
             } else {
                 setError("Invalid email or password");
             }

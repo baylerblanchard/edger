@@ -5,18 +5,38 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { MapPin, Calendar, Clock, Leaf, Star, User as UserIcon, Mail, CreditCard, MessageCircle } from "lucide-react";
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from "@/components/ui/dialog";
+import {
+    MapPin,
+    Calendar,
+    Clock,
+    Leaf,
+    Star,
+    User as UserIcon,
+    Mail,
+    CreditCard,
+    MessageCircle,
+    XCircle,
+} from "lucide-react";
 import { useRouter } from "next/navigation";
 import { ReviewDialog } from "@/components/review-dialog";
 import { PaymentModal } from "@/components/payment-modal";
 import { ChatDialog } from "@/components/chat-dialog";
-import { NotificationsMenu } from "@/components/notifications-menu";
+import { AppHeader } from "@/components/app-header";
+import { useToast } from "@/components/toast-provider";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
-import { ThemeToggle } from "@/components/theme-toggle";
-import { apiFetch, clearAuthSession, getAuthToken, getCurrentUserId, getStoredUser } from "@/lib/api";
+import { Skeleton } from "@/components/ui/skeleton";
+import { apiFetch, getAuthToken, getCurrentUserId, getStoredUser } from "@/lib/api";
 
 interface Request {
     id: number;
@@ -45,18 +65,21 @@ interface UserProfile {
 
 export default function DashboardPage() {
     const router = useRouter();
+    const { toast } = useToast();
     const [requests, setRequests] = useState<Request[]>([]);
     const [isLoading, setIsLoading] = useState(true);
-    const [errorMessage, setErrorMessage] = useState<string | null>(null);
     const [clientSecret, setClientSecret] = useState<string | null>(null);
     const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
     const [payingRequestId, setPayingRequestId] = useState<number | null>(null);
+
+    // Cancel dialog state
+    const [cancellingRequest, setCancellingRequest] = useState<Request | null>(null);
+    const [isCancelling, setIsCancelling] = useState(false);
 
     // Active tab and profile states
     const [activeTab, setActiveTab] = useState("requests");
     const [profileUser, setProfileUser] = useState<UserProfile | null>(null);
     const [profileUploading, setProfileUploading] = useState(false);
-    const [profileStatus, setProfileStatus] = useState<{ type: "success" | "error"; text: string } | null>(null);
     const [selectedFile, setSelectedFile] = useState<File | null>(null);
     const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
@@ -82,11 +105,11 @@ export default function DashboardPage() {
             }
         } catch (err) {
             console.error("Failed to fetch requests:", err);
-            setErrorMessage("Could not load your service requests.");
+            toast.error("Could not load your service requests.");
         } finally {
             setIsLoading(false);
         }
-    }, []);
+    }, [toast]);
 
     useEffect(() => {
         const token = getAuthToken();
@@ -114,7 +137,6 @@ export default function DashboardPage() {
     }, [router, fetchRequests]);
 
     const handlePay = async (request: Request) => {
-        setErrorMessage(null);
         setPayingRequestId(request.id);
         try {
             const res = await apiFetch("/payments", {
@@ -128,11 +150,11 @@ export default function DashboardPage() {
                 setIsPaymentModalOpen(true);
             } else {
                 const err = await res.json().catch(() => ({}));
-                setErrorMessage(err.error || "Failed to initiate payment.");
+                toast.error(err.error || "Failed to initiate payment.");
             }
         } catch (err) {
             console.error("Error initiating payment:", err);
-            setErrorMessage("Error initiating payment.");
+            toast.error("Error initiating payment.");
         }
     };
 
@@ -152,19 +174,38 @@ export default function DashboardPage() {
                 setIsPaymentModalOpen(false);
                 setClientSecret(null);
                 setPayingRequestId(null);
+                toast.success("Payment confirmed! Thank you.");
                 await fetchRequests();
             } else {
-                setErrorMessage("Payment processed, but status confirmation failed.");
+                toast.error("Payment processed, but status confirmation failed.");
             }
         } catch (err) {
             console.error("Error confirming payment:", err);
-            setErrorMessage("Error confirming payment status.");
+            toast.error("Error confirming payment status.");
         }
     };
 
-    const handleLogout = () => {
-        clearAuthSession();
-        router.push("/login");
+    const handleConfirmCancel = async () => {
+        if (!cancellingRequest) return;
+        setIsCancelling(true);
+        try {
+            const res = await apiFetch(`/service_requests/${cancellingRequest.id}`, {
+                method: "PATCH",
+                body: JSON.stringify({ service_request: { status: "cancelled" } }),
+            });
+
+            if (res.ok) {
+                toast.info("Service request cancelled.");
+                setCancellingRequest(null);
+                await fetchRequests();
+            } else {
+                toast.error("Could not cancel this request.");
+            }
+        } catch {
+            toast.error("Unable to reach the server.");
+        } finally {
+            setIsCancelling(false);
+        }
     };
 
     const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -172,7 +213,6 @@ export default function DashboardPage() {
             const file = e.target.files[0];
             setSelectedFile(file);
             setPreviewUrl(URL.createObjectURL(file));
-            setProfileStatus(null);
         }
     };
 
@@ -180,8 +220,6 @@ export default function DashboardPage() {
         if (!selectedFile || !profileUser) return;
 
         setProfileUploading(true);
-        setProfileStatus(null);
-
         try {
             const formData = new FormData();
             formData.append("user[profile_picture]", selectedFile);
@@ -196,13 +234,13 @@ export default function DashboardPage() {
                 setProfileUser(updatedUser);
                 setSelectedFile(null);
                 setPreviewUrl(null);
-                setProfileStatus({ type: "success", text: "Profile picture updated successfully." });
+                toast.success("Profile picture updated!");
             } else {
-                setProfileStatus({ type: "error", text: "Failed to upload image." });
+                toast.error("Failed to upload profile picture.");
             }
         } catch (error) {
             console.error("Error uploading", error);
-            setProfileStatus({ type: "error", text: "Error uploading image." });
+            toast.error("Error uploading image.");
         } finally {
             setProfileUploading(false);
         }
@@ -223,29 +261,9 @@ export default function DashboardPage() {
 
     return (
         <div className="min-h-screen bg-slate-50 dark:bg-background">
-            <header className="bg-white dark:bg-card border-b sticky top-0 z-10">
-                <div className="container flex h-16 items-center justify-between">
-                    <Link href="/" className="flex items-center gap-2 font-bold text-xl text-primary">
-                        <Leaf className="h-5 w-5" />
-                        <span>Edger</span>
-                    </Link>
-                    <div className="flex items-center gap-2 sm:gap-4">
-                        <ThemeToggle />
-                        <NotificationsMenu />
-                        <Button size="sm" variant="ghost" onClick={() => setActiveTab("profile")}>
-                            Profile
-                        </Button>
-                        <Link href="/request">
-                            <Button size="sm">New Request</Button>
-                        </Link>
-                        <Button size="sm" variant="outline" onClick={handleLogout}>
-                            Log out
-                        </Button>
-                    </div>
-                </div>
-            </header>
+            <AppHeader variant="homeowner" onProfileClick={() => setActiveTab("profile")} />
 
-            <main className="container py-8 max-w-4xl mx-auto">
+            <main className="container py-6 sm:py-8 max-w-4xl mx-auto">
                 <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
                     <TabsList className="grid w-full grid-cols-2 mb-6">
                         <TabsTrigger value="requests">My Requests</TabsTrigger>
@@ -253,33 +271,37 @@ export default function DashboardPage() {
                     </TabsList>
 
                     <TabsContent value="requests">
-                        <h1 className="text-2xl font-bold mb-6">My Requests</h1>
-                        {errorMessage && (
-                            <div className="mb-4 rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-                                {errorMessage}
-                            </div>
-                        )}
+                        <div className="flex items-center justify-between mb-6">
+                            <h1 className="font-display text-2xl font-bold">My Requests</h1>
+                            <Button size="sm" asChild className="md:hidden">
+                                <Link href="/request">New Request</Link>
+                            </Button>
+                        </div>
+
                         {isLoading ? (
-                            <div className="text-center py-10 text-muted-foreground">Loading...</div>
+                            <div className="space-y-4">
+                                <Skeleton className="h-40 w-full rounded-xl" />
+                                <Skeleton className="h-40 w-full rounded-xl" />
+                            </div>
                         ) : (
                             <div className="space-y-4">
                                 {requests.length > 0 ? (
                                     requests.map((req) => (
-                                        <Card key={req.id}>
+                                        <Card key={req.id} className="transition-shadow hover:shadow-md">
                                             <CardHeader className="pb-2">
                                                 <div className="flex justify-between items-start gap-4">
                                                     <div>
                                                         <CardTitle className="text-lg capitalize flex items-center gap-2">
-                                                            <Leaf className="h-4 w-4 text-green-600" />
+                                                            <Leaf className="h-4 w-4 text-green-600 shrink-0" />
                                                             {req.service_type === "mowing"
                                                                 ? "Lawn Mowing"
                                                                 : req.service_type}
                                                         </CardTitle>
                                                         <p className="text-sm text-muted-foreground flex items-center gap-1 mt-1">
-                                                            <MapPin className="h-3 w-3" /> {req.address}
+                                                            <MapPin className="h-3.5 w-3.5 shrink-0" /> {req.address}
                                                         </p>
                                                     </div>
-                                                    <div className="text-right">
+                                                    <div className="text-right shrink-0">
                                                         <div className="text-lg font-bold mb-1">
                                                             ${req.price || 45}
                                                         </div>
@@ -298,12 +320,12 @@ export default function DashboardPage() {
                                                 </div>
                                             </CardHeader>
                                             <CardContent>
-                                                <div className="flex items-center gap-4 text-sm text-muted-foreground">
+                                                <div className="flex flex-wrap items-center gap-4 text-sm text-muted-foreground">
                                                     <div className="flex items-center gap-1">
                                                         <Calendar className="h-4 w-4" /> {req.scheduled_date}
                                                     </div>
                                                     {req.status === "accepted" && (
-                                                        <div className="flex items-center gap-1 text-blue-600">
+                                                        <div className="flex items-center gap-1 text-blue-600 dark:text-blue-400">
                                                             <Clock className="h-4 w-4" /> Provider assigned
                                                         </div>
                                                     )}
@@ -326,13 +348,24 @@ export default function DashboardPage() {
                                                 )}
 
                                                 <div className="flex flex-wrap items-center justify-end gap-2 mt-4">
+                                                    {(req.status === "pending" || req.status === "accepted") && (
+                                                        <Button
+                                                            size="sm"
+                                                            variant="ghost"
+                                                            className="gap-1.5 text-muted-foreground hover:text-destructive"
+                                                            onClick={() => setCancellingRequest(req)}
+                                                        >
+                                                            <XCircle className="h-4 w-4" /> Cancel
+                                                        </Button>
+                                                    )}
+
                                                     {(req.status === "accepted" ||
                                                         req.status === "completed") && (
                                                         <Button
                                                             size="sm"
                                                             variant="secondary"
                                                             onClick={() => handleChat(req.id)}
-                                                            className="gap-2"
+                                                            className="gap-1.5"
                                                         >
                                                             <MessageCircle className="h-4 w-4" /> Message
                                                         </Button>
@@ -341,7 +374,10 @@ export default function DashboardPage() {
                                                     {req.status === "completed" && !req.review && (
                                                         <ReviewDialog
                                                             serviceRequestId={req.id}
-                                                            onReviewSubmitted={fetchRequests}
+                                                            onReviewSubmitted={() => {
+                                                                toast.success("Thanks for your review!");
+                                                                fetchRequests();
+                                                            }}
                                                         />
                                                     )}
                                                     {req.status === "completed" && req.review && (
@@ -355,7 +391,7 @@ export default function DashboardPage() {
                                                             <Button
                                                                 size="sm"
                                                                 onClick={() => handlePay(req)}
-                                                                className="gap-2"
+                                                                className="gap-1.5"
                                                             >
                                                                 <CreditCard className="h-4 w-4" /> Pay Now
                                                             </Button>
@@ -365,14 +401,14 @@ export default function DashboardPage() {
                                         </Card>
                                     ))
                                 ) : (
-                                    <div className="text-center py-16 bg-card rounded-lg border border-dashed">
+                                    <div className="text-center py-16 bg-card rounded-xl border border-dashed">
                                         <h3 className="text-lg font-medium">No requests yet</h3>
                                         <p className="text-muted-foreground mb-4">
                                             Get started by booking your first service.
                                         </p>
-                                        <Link href="/request">
-                                            <Button>Book Now</Button>
-                                        </Link>
+                                        <Button asChild>
+                                            <Link href="/request">Book Now</Link>
+                                        </Button>
                                     </div>
                                 )}
                             </div>
@@ -415,18 +451,6 @@ export default function DashboardPage() {
                                                 {profileUploading ? "Uploading..." : "Save New Picture"}
                                             </Button>
                                         )}
-
-                                        {profileStatus && (
-                                            <p
-                                                className={
-                                                    profileStatus.type === "success"
-                                                        ? "text-sm text-green-600 font-medium"
-                                                        : "text-sm text-destructive font-medium"
-                                                }
-                                            >
-                                                {profileStatus.text}
-                                            </p>
-                                        )}
                                     </div>
 
                                     <div className="space-y-4 pt-4 border-t">
@@ -458,6 +482,40 @@ export default function DashboardPage() {
                     </TabsContent>
                 </Tabs>
             </main>
+
+            <Dialog
+                open={!!cancellingRequest}
+                onOpenChange={(open) => !open && setCancellingRequest(null)}
+            >
+                <DialogContent className="sm:max-w-md">
+                    <DialogHeader>
+                        <DialogTitle>Cancel Service Request?</DialogTitle>
+                        <DialogDescription>
+                            Are you sure you want to cancel{" "}
+                            <span className="font-medium text-foreground capitalize">
+                                {cancellingRequest?.service_type}
+                            </span>{" "}
+                            at {cancellingRequest?.address}? This cannot be undone.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter className="gap-2">
+                        <Button
+                            variant="outline"
+                            onClick={() => setCancellingRequest(null)}
+                            disabled={isCancelling}
+                        >
+                            Keep Booking
+                        </Button>
+                        <Button
+                            variant="destructive"
+                            onClick={handleConfirmCancel}
+                            disabled={isCancelling}
+                        >
+                            {isCancelling ? "Cancelling..." : "Cancel Request"}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
 
             <PaymentModal
                 open={isPaymentModalOpen}

@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -11,15 +10,15 @@ import { motion, AnimatePresence } from "framer-motion";
 import { MapPin, Calendar, CheckCircle2, Briefcase, Star, MessageCircle, User as UserIcon, Mail } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ChatDialog } from "@/components/chat-dialog";
-import { NotificationsMenu } from "@/components/notifications-menu";
+import { AppHeader } from "@/components/app-header";
+import { useToast } from "@/components/toast-provider";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
-import { ThemeToggle } from "@/components/theme-toggle";
 import { CompleteJobDialog } from "@/components/complete-job-dialog";
 import { JobsMap } from "@/components/jobs-map";
 import { useRouter } from "next/navigation";
-import { apiFetch, clearAuthSession, getAuthToken, getCurrentUserId, getStoredUser } from "@/lib/api";
+import { apiFetch, getAuthToken, getCurrentUserId, getStoredUser } from "@/lib/api";
 
 interface Job {
     id: number;
@@ -53,6 +52,7 @@ interface UserProfile {
 
 export default function ProviderDashboard() {
     const router = useRouter();
+    const { toast } = useToast();
     const [availableJobs, setAvailableJobs] = useState<Job[]>([]);
     const [myJobs, setMyJobs] = useState<Job[]>([]);
     const [userId, setUserId] = useState<number | null>(null);
@@ -66,7 +66,6 @@ export default function ProviderDashboard() {
     const [activeTab, setActiveTab] = useState("available");
     const [profileUser, setProfileUser] = useState<UserProfile | null>(null);
     const [profileUploading, setProfileUploading] = useState(false);
-    const [profileStatus, setProfileStatus] = useState<{ type: "success" | "error"; text: string } | null>(null);
     const [selectedFile, setSelectedFile] = useState<File | null>(null);
     const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
@@ -123,10 +122,11 @@ export default function ProviderDashboard() {
             }
         } catch (error) {
             console.error("Failed to fetch jobs", error);
+            toast.error("Failed to refresh jobs.");
         } finally {
             setLoading(false);
         }
-    }, [router]);
+    }, [router, toast]);
 
     useEffect(() => {
         fetchJobs();
@@ -143,12 +143,15 @@ export default function ProviderDashboard() {
             });
 
             if (res.ok) {
+                toast.success("Job accepted! Added to My Schedule.");
                 await fetchJobs();
             } else {
-                console.error("Failed to accept job");
+                const err = await res.json().catch(() => ({}));
+                toast.error(err.error || "Failed to accept job.");
             }
         } catch (err) {
             console.error("Error accepting job:", err);
+            toast.error("Error accepting job.");
         } finally {
             setBusyJobId(null);
         }
@@ -168,10 +171,14 @@ export default function ProviderDashboard() {
             });
 
             if (res.ok) {
+                toast.success("Job marked complete! Homeowner notified.");
                 await fetchJobs();
+            } else {
+                toast.error("Could not complete job.");
             }
         } catch (err) {
             console.error("Error completing job:", err);
+            toast.error("Error completing job.");
         }
     };
 
@@ -180,17 +187,11 @@ export default function ProviderDashboard() {
         setIsCompleteDialogOpen(true);
     };
 
-    const handleLogout = () => {
-        clearAuthSession();
-        router.push("/login");
-    };
-
     const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         if (e.target.files && e.target.files[0]) {
             const file = e.target.files[0];
             setSelectedFile(file);
             setPreviewUrl(URL.createObjectURL(file));
-            setProfileStatus(null);
         }
     };
 
@@ -198,8 +199,6 @@ export default function ProviderDashboard() {
         if (!selectedFile || !profileUser) return;
 
         setProfileUploading(true);
-        setProfileStatus(null);
-
         try {
             const formData = new FormData();
             formData.append("user[profile_picture]", selectedFile);
@@ -214,13 +213,13 @@ export default function ProviderDashboard() {
                 setProfileUser(updatedUser);
                 setSelectedFile(null);
                 setPreviewUrl(null);
-                setProfileStatus({ type: "success", text: "Profile picture updated successfully." });
+                toast.success("Profile picture updated!");
             } else {
-                setProfileStatus({ type: "error", text: "Failed to upload image." });
+                toast.error("Failed to upload image.");
             }
         } catch (error) {
             console.error("Error uploading", error);
-            setProfileStatus({ type: "error", text: "Error uploading image." });
+            toast.error("Error uploading image.");
         } finally {
             setProfileUploading(false);
         }
@@ -239,16 +238,16 @@ export default function ProviderDashboard() {
         <motion.div whileHover={{ scale: 1.01 }} transition={{ type: "spring", stiffness: 300 }}>
             <Card className="overflow-hidden hover:shadow-lg transition-shadow">
                 <CardHeader className="pb-2">
-                    <div className="flex justify-between items-start">
+                    <div className="flex justify-between items-start gap-2">
                         <div className="space-y-1">
                             <CardTitle className="text-lg capitalize">
                                 {job.service_type === "mowing" ? "Lawn Mowing" : job.service_type}
                             </CardTitle>
                             <p className="text-sm text-muted-foreground flex items-center gap-1">
-                                <MapPin className="h-3 w-3" /> {job.address}
+                                <MapPin className="h-3.5 w-3.5 shrink-0" /> {job.address}
                             </p>
                         </div>
-                        <div className="text-right">
+                        <div className="text-right shrink-0">
                             <span className="text-lg font-bold text-green-600 dark:text-green-400">
                                 ${job.price || "45.00"}
                             </span>
@@ -287,19 +286,25 @@ export default function ProviderDashboard() {
                         ) : (
                             <div className="flex gap-2 w-full">
                                 <Button
-                                    className="flex-1"
+                                    className="flex-1 min-h-10"
                                     variant="default"
                                     onClick={() => onComplete(job.id)}
                                 >
                                     Mark Complete
                                 </Button>
-                                <Button variant="secondary" size="icon" onClick={() => onChat(job.id)}>
+                                <Button
+                                    variant="secondary"
+                                    size="icon"
+                                    className="min-h-10 min-w-10"
+                                    onClick={() => onChat(job.id)}
+                                    aria-label="Message homeowner"
+                                >
                                     <MessageCircle className="h-4 w-4" />
                                 </Button>
                             </div>
                         )
                     ) : (
-                        <Button className="w-full" disabled={isBusy} onClick={() => onAccept(job.id)}>
+                        <Button className="w-full min-h-10" disabled={isBusy} onClick={() => onAccept(job.id)}>
                             {isBusy ? "Accepting..." : "Accept Job"}
                         </Button>
                     )}
@@ -310,57 +315,32 @@ export default function ProviderDashboard() {
 
     return (
         <div className="min-h-screen bg-slate-50 dark:bg-background">
-            <header className="bg-white dark:bg-card border-b sticky top-0 z-10">
-                <div className="container flex h-16 items-center justify-between">
-                    <Link href="/" className="flex items-center gap-2 font-bold text-xl text-primary">
-                        <span>Edger</span>{" "}
-                        <span className="text-xs bg-primary/10 text-primary px-2 py-0.5 rounded-full">Pro</span>
-                    </Link>
-                    <div className="flex items-center gap-2 sm:gap-4">
-                        <ThemeToggle />
-                        <NotificationsMenu />
-                        <div className="text-right hidden sm:block">
-                            <div className="text-sm font-medium text-muted-foreground">
-                                My Earnings: ${earnings.toFixed(2)}
-                            </div>
-                            {rating > 0 && (
-                                <div className="text-xs font-bold text-yellow-500 flex items-center justify-end gap-1">
-                                    <Star className="h-3 w-3 fill-yellow-500" /> {rating} Rating
-                                </div>
-                            )}
-                        </div>
-                        <Button size="sm" variant="outline" onClick={() => setActiveTab("profile")}>
-                            Profile
-                        </Button>
-                        <Button size="sm" variant="outline" onClick={handleLogout}>
-                            Log out
-                        </Button>
-                    </div>
-                </div>
-            </header>
+            <AppHeader
+                variant="provider"
+                onProfileClick={() => setActiveTab("profile")}
+                earnings={earnings}
+                rating={rating}
+            />
 
-            <main className="container py-8 max-w-4xl mx-auto">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-6">
-                    <h1 className="text-2xl font-bold">Provider Dashboard</h1>
-                    <div className="sm:hidden text-sm font-medium text-muted-foreground">
-                        Earnings: ${earnings.toFixed(2)}
-                    </div>
-                </div>
+            <main className="container py-6 sm:py-8 max-w-4xl mx-auto">
+                <h1 className="font-display text-2xl font-bold mb-6">Provider Dashboard</h1>
 
                 <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
                     <TabsList className="grid w-full grid-cols-4 mb-6">
-                        <TabsTrigger value="available" className="flex items-center gap-2">
-                            <Briefcase className="h-4 w-4" /> <span className="hidden sm:inline">Available Jobs</span>
+                        <TabsTrigger value="available" className="flex items-center gap-1.5">
+                            <Briefcase className="h-4 w-4" />{" "}
+                            <span className="hidden sm:inline">Available Jobs</span>
                             <span className="sm:hidden">Jobs</span>
                         </TabsTrigger>
-                        <TabsTrigger value="schedule" className="flex items-center gap-2">
-                            <CheckCircle2 className="h-4 w-4" /> <span className="hidden sm:inline">My Schedule</span>
+                        <TabsTrigger value="schedule" className="flex items-center gap-1.5">
+                            <CheckCircle2 className="h-4 w-4" />{" "}
+                            <span className="hidden sm:inline">My Schedule</span>
                             <span className="sm:hidden">Schedule</span>
                         </TabsTrigger>
-                        <TabsTrigger value="reviews" className="flex items-center gap-2">
+                        <TabsTrigger value="reviews" className="flex items-center gap-1.5">
                             <Star className="h-4 w-4" /> Reviews
                         </TabsTrigger>
-                        <TabsTrigger value="profile" className="flex items-center gap-2">
+                        <TabsTrigger value="profile" className="flex items-center gap-1.5">
                             <UserIcon className="h-4 w-4" /> Profile
                         </TabsTrigger>
                     </TabsList>
@@ -399,7 +379,7 @@ export default function ProviderDashboard() {
                                             initial={{ opacity: 0, y: 20 }}
                                             animate={{ opacity: 1, y: 0 }}
                                             exit={{ opacity: 0, scale: 0.95 }}
-                                            transition={{ duration: 0.3, delay: index * 0.05 }}
+                                            transition={{ duration: 0.25, delay: index * 0.04 }}
                                         >
                                             <JobCard
                                                 job={job}
@@ -414,7 +394,7 @@ export default function ProviderDashboard() {
                                 </AnimatePresence>
                             </div>
                         ) : (
-                            <div className="text-center py-10 text-muted-foreground border-2 border-dashed rounded-lg bg-card">
+                            <div className="text-center py-10 text-muted-foreground border-2 border-dashed rounded-xl bg-card">
                                 <p>No new jobs available in your area.</p>
                             </div>
                         )}
@@ -454,7 +434,7 @@ export default function ProviderDashboard() {
                                             initial={{ opacity: 0, y: 20 }}
                                             animate={{ opacity: 1, y: 0 }}
                                             exit={{ opacity: 0, scale: 0.95 }}
-                                            transition={{ duration: 0.3, delay: index * 0.05 }}
+                                            transition={{ duration: 0.25, delay: index * 0.04 }}
                                         >
                                             <JobCard
                                                 job={job}
@@ -469,7 +449,7 @@ export default function ProviderDashboard() {
                                 </AnimatePresence>
                             </div>
                         ) : (
-                            <div className="text-center py-10 text-muted-foreground border-2 border-dashed rounded-lg bg-card">
+                            <div className="text-center py-10 text-muted-foreground border-2 border-dashed rounded-xl bg-card">
                                 <p>You haven&apos;t accepted any jobs yet.</p>
                             </div>
                         )}
@@ -488,7 +468,7 @@ export default function ProviderDashboard() {
                                         key={review.id}
                                         initial={{ opacity: 0, x: -20 }}
                                         animate={{ opacity: 1, x: 0 }}
-                                        transition={{ duration: 0.3, delay: index * 0.05 }}
+                                        transition={{ duration: 0.25, delay: index * 0.04 }}
                                     >
                                         <Card>
                                             <CardHeader className="pb-2">
@@ -531,7 +511,7 @@ export default function ProviderDashboard() {
                                 ))}
                             </AnimatePresence>
                         ) : (
-                            <div className="text-center py-10 text-muted-foreground border-2 border-dashed rounded-lg bg-card">
+                            <div className="text-center py-10 text-muted-foreground border-2 border-dashed rounded-xl bg-card">
                                 <p>No reviews yet. Complete jobs to earn reviews!</p>
                             </div>
                         )}
@@ -572,18 +552,6 @@ export default function ProviderDashboard() {
                                             <Button onClick={handleUpload} disabled={profileUploading}>
                                                 {profileUploading ? "Uploading..." : "Save New Picture"}
                                             </Button>
-                                        )}
-
-                                        {profileStatus && (
-                                            <p
-                                                className={
-                                                    profileStatus.type === "success"
-                                                        ? "text-sm text-green-600 font-medium"
-                                                        : "text-sm text-destructive font-medium"
-                                                }
-                                            >
-                                                {profileStatus.text}
-                                            </p>
                                         )}
                                     </div>
 

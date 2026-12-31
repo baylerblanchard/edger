@@ -33,9 +33,9 @@ export default function AdminLayout({
     }
 
     return (
-        <div className="flex min-h-screen">
+        <div className="flex flex-col md:flex-row min-h-screen">
             <AdminSidebar />
-            <main className="flex-1 overflow-y-auto bg-background p-8">
+            <main className="flex-1 overflow-y-auto bg-background p-4 sm:p-8">
                 {children}
             </main>
         </div>

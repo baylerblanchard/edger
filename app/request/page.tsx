@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,9 @@ import { Label } from "@/components/ui/label";
 import { ArrowLeft, Calendar, MapPin, Check, Leaf, Scissors, Shovel } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { apiFetch, getAuthToken } from "@/lib/api";
+import { useToast } from "@/components/toast-provider";
+
+const DRAFT_KEY = "edger_booking_draft";
 
 const SERVICES = [
     {
@@ -40,6 +43,7 @@ const SERVICES = [
 
 export default function RequestServicePage() {
     const router = useRouter();
+    const { toast } = useToast();
     const [selectedServices, setSelectedServices] = useState<string[]>([]);
     const [step, setStep] = useState(1);
     const [customPrice, setCustomPrice] = useState<string | null>(null);
@@ -49,6 +53,34 @@ export default function RequestServicePage() {
     });
     const [error, setError] = useState<string | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
+
+    // Pre-select service from ?service= query or restore saved draft
+    useEffect(() => {
+        if (typeof window === "undefined") return;
+
+        try {
+            const draftRaw = sessionStorage.getItem(DRAFT_KEY);
+            if (draftRaw) {
+                const draft = JSON.parse(draftRaw);
+                if (Array.isArray(draft.selectedServices) && draft.selectedServices.length > 0) {
+                    setSelectedServices(draft.selectedServices);
+                }
+                if (draft.formData) setFormData(draft.formData);
+                if (draft.customPrice) setCustomPrice(draft.customPrice);
+                if (draft.step) setStep(draft.step);
+                sessionStorage.removeItem(DRAFT_KEY);
+                return;
+            }
+        } catch {
+            // ignore malformed draft
+        }
+
+        const params = new URLSearchParams(window.location.search);
+        const preselected = params.get("service");
+        if (preselected && SERVICES.some((s) => s.id === preselected)) {
+            setSelectedServices([preselected]);
+        }
+    }, []);
 
     const estimatedPrice = useMemo(() => {
         const sum = selectedServices.reduce((total, id) => {
@@ -82,6 +114,15 @@ export default function RequestServicePage() {
         setError(null);
         const token = getAuthToken();
         if (!token) {
+            try {
+                sessionStorage.setItem(
+                    DRAFT_KEY,
+                    JSON.stringify({ selectedServices, formData, customPrice, step: 2 })
+                );
+            } catch {
+                // ignore storage quota errors
+            }
+            toast.info("Please sign in to complete your booking — your details are saved.");
             router.push("/login");
             return;
         }
@@ -116,6 +157,7 @@ export default function RequestServicePage() {
             });
 
             if (res.ok) {
+                toast.success("Service booked! Waiting for a local pro to accept.");
                 router.push("/dashboard");
             } else {
                 const data = await res.json().catch(() => ({}));
@@ -143,9 +185,9 @@ export default function RequestServicePage() {
 
                 <Card className="w-full">
                     <CardHeader>
-                        <CardTitle>Book a Service</CardTitle>
+                        <CardTitle className="font-display">Book a Service</CardTitle>
                         <CardDescription>
-                            Step {step} of 2: {step === 1 ? "Choose Services" : "Details"}
+                            Step {step} of 2: {step === 1 ? "Choose Services" : "Property & Schedule Details"}
                         </CardDescription>
                     </CardHeader>
                     <CardContent className="space-y-6">
@@ -207,7 +249,7 @@ export default function RequestServicePage() {
                                         <MapPin className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
                                         <Input
                                             id="address"
-                                            placeholder="e.g. 123 Maple Ave"
+                                            placeholder="e.g. 123 Maple Ave, Austin, TX"
                                             className="pl-9"
                                             required
                                             value={formData.address}
