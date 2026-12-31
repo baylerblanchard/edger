@@ -1,13 +1,12 @@
 class UsersController < ApplicationController
   before_action :authorize_request
   before_action :set_user, only: %i[ show update destroy ]
-  before_action :require_admin, only: %i[ index ]
-  before_action :require_self_or_admin, only: %i[ update destroy ]
+  before_action :require_admin, only: %i[ index create destroy ]
+  before_action :require_owner_or_admin, only: %i[ update ]
 
   # GET /users
   def index
     @users = User.all
-
     render json: @users
   end
 
@@ -36,7 +35,7 @@ class UsersController < ApplicationController
   # PATCH/PUT /users/1
   def update
     if @user.update(user_params)
-      render json: @user
+      render json: @user, methods: [:average_rating, :total_earnings, :profile_picture_url]
     else
       render json: @user.errors, status: :unprocessable_content
     end
@@ -45,28 +44,29 @@ class UsersController < ApplicationController
   # DELETE /users/1
   def destroy
     @user.destroy!
+    head :no_content
   end
 
   private
-    # Use callbacks to share common setup or constraints between actions.
     def set_user
       @user = User.find(params.expect(:id))
     end
 
-    # Only allow a list of trusted parameters through.
-    def user_params
-      params.expect(user: [ :email, :password_digest, :role, :profile_picture ])
-    end
-
     def require_admin
       unless @current_user.admin?
-        render json: { error: 'Unauthorized' }, status: :forbidden
+        render json: { error: 'Forbidden' }, status: :forbidden
       end
     end
 
-    def require_self_or_admin
+    def require_owner_or_admin
       unless @current_user.id == @user.id || @current_user.admin?
-        render json: { error: 'Unauthorized' }, status: :forbidden
+        render json: { error: 'Forbidden' }, status: :forbidden
       end
+    end
+
+    def user_params
+      permitted = [:email, :password, :profile_picture]
+      permitted << :role if @current_user&.admin?
+      params.expect(user: permitted)
     end
 end

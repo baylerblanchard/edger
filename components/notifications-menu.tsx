@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Bell, Check } from "lucide-react";
+import { Bell } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
     Popover,
@@ -10,8 +10,8 @@ import {
 } from "@/components/ui/popover";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { apiFetch, getAuthToken } from "@/lib/api";
 
 interface Notification {
     id: number;
@@ -28,14 +28,10 @@ export function NotificationsMenu() {
     const router = useRouter();
 
     const fetchNotifications = async () => {
-        const token = localStorage.getItem("token");
-        if (!token) return;
+        if (!getAuthToken()) return;
 
         try {
-            const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-            const res = await fetch(`${apiUrl}/notifications`, {
-                headers: { "Authorization": `Bearer ${token}` }
-            });
+            const res = await apiFetch("/notifications", { skipAuthRedirect: true });
             if (res.ok) {
                 const data = await res.json();
                 setNotifications(data);
@@ -45,28 +41,22 @@ export function NotificationsMenu() {
         }
     };
 
-    // Initial fetch and poll
     useEffect(() => {
         fetchNotifications();
-        const interval = setInterval(fetchNotifications, 10000); // 10s poll
+        const interval = setInterval(fetchNotifications, 10000);
         return () => clearInterval(interval);
     }, []);
 
     const markAsRead = async (id: number) => {
-        const token = localStorage.getItem("token");
-        if (!token) return;
-
         try {
-            const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-            await fetch(`${apiUrl}/notifications/${id}/mark_read`, {
+            await apiFetch(`/notifications/${id}/mark_read`, {
                 method: "PATCH",
-                headers: { "Authorization": `Bearer ${token}` }
+                skipAuthRedirect: true,
             });
 
-            // Optimistic update
-            setNotifications(prev => prev.map(n =>
-                n.id === id ? { ...n, read_at: new Date().toISOString() } : n
-            ));
+            setNotifications((prev) =>
+                prev.map((n) => (n.id === id ? { ...n, read_at: new Date().toISOString() } : n))
+            );
         } catch (error) {
             console.error("Failed to mark read", error);
         }
@@ -82,7 +72,7 @@ export function NotificationsMenu() {
         }
     };
 
-    const unreadCount = notifications.filter(n => !n.read_at).length;
+    const unreadCount = notifications.filter((n) => !n.read_at).length;
 
     return (
         <Popover open={open} onOpenChange={setOpen}>
@@ -114,7 +104,12 @@ export function NotificationsMenu() {
                                 >
                                     <div className="flex justify-between items-start gap-2">
                                         <div className="space-y-1">
-                                            <p className={cn("text-sm font-medium leading-none", !notification.read_at && "text-blue-600 dark:text-blue-400")}>
+                                            <p
+                                                className={cn(
+                                                    "text-sm font-medium leading-none",
+                                                    !notification.read_at && "text-blue-600 dark:text-blue-400"
+                                                )}
+                                            >
                                                 {notification.title}
                                             </p>
                                             <p className="text-xs text-muted-foreground line-clamp-2">

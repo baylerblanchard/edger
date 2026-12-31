@@ -10,6 +10,7 @@ import {
     TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import { apiFetch } from "@/lib/api";
 
 interface ServiceRequest {
     id: number;
@@ -26,35 +27,30 @@ export default function RequestsPage() {
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
+        const fetchRequests = async () => {
+            try {
+                const res = await apiFetch("/admin/service_requests");
+                if (res.ok) {
+                    const data = await res.json();
+                    setRequests(data);
+                }
+            } catch (error) {
+                console.error(error);
+            } finally {
+                setLoading(false);
+            }
+        };
+
         fetchRequests();
     }, []);
 
-    const fetchRequests = async () => {
-        try {
-            const token = localStorage.getItem("token");
-            const res = await fetch("http://localhost:3001/admin/service_requests", {
-                headers: {
-                    Authorization: `Bearer ${token}`,
-                },
-            });
-            if (res.ok) {
-                const data = await res.json();
-                setRequests(data);
-            }
-        } catch (error) {
-            console.error(error);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    if (loading) return <div>Loading requests...</div>;
+    if (loading) return <div className="text-muted-foreground">Loading requests...</div>;
 
     return (
         <div className="space-y-6">
             <h2 className="text-3xl font-bold tracking-tight">Service Requests</h2>
 
-            <div className="rounded-md border">
+            <div className="rounded-md border overflow-x-auto">
                 <Table>
                     <TableHeader>
                         <TableRow>
@@ -73,7 +69,15 @@ export default function RequestsPage() {
                                 <TableCell>{req.id}</TableCell>
                                 <TableCell className="capitalize">{req.service_type}</TableCell>
                                 <TableCell>
-                                    <Badge variant={req.status === 'completed' ? 'default' : req.status === 'cancelled' ? 'destructive' : 'secondary'}>
+                                    <Badge
+                                        variant={
+                                            req.status === "completed"
+                                                ? "default"
+                                                : req.status === "cancelled"
+                                                  ? "destructive"
+                                                  : "secondary"
+                                        }
+                                    >
                                         {req.status}
                                     </Badge>
                                 </TableCell>

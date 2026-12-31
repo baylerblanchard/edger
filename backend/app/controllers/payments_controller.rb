@@ -1,10 +1,9 @@
 class PaymentsController < ApplicationController
-  before_action :authorize_request
+  before_action :authorize_request, except: [:webhook]
 
   def create
     service_request = ServiceRequest.find(params[:service_request_id])
 
-    # Authorization: Simply check if the current user owns the request
     if service_request.user_id != @current_user.id
       return render json: { error: 'Not authorized' }, status: :unauthorized
     end
@@ -17,6 +16,10 @@ class PaymentsController < ApplicationController
       return render json: { error: 'Invalid price' }, status: :unprocessable_entity
     end
 
+    if Stripe.api_key.blank?
+      return render json: { error: 'Stripe secret key is not configured on the server' }, status: :service_unavailable
+    end
+
     begin
       amount = (service_request.price * 100).to_i
 
@@ -27,9 +30,9 @@ class PaymentsController < ApplicationController
         automatic_payment_methods: { enabled: true },
       })
 
-      service_request.update(stripe_payment_intent_id: intent.id)
+      service_request.update!(stripe_payment_intent_id: intent.id)
 
-      render json: { clientSecret: intent.client_secret }
+      render json: { clientSecret: intent.client_secret, paymentIntentId: intent.id }
     rescue Stripe::StripeError => e
       render json: { error: e.message }, status: :unprocessable_entity
     end
@@ -38,25 +41,70 @@ class PaymentsController < ApplicationController
   def confirm
     service_request = ServiceRequest.find(params[:service_request_id])
 
-    if service_request.user_id != @current_user.id
-      return render json: { error: 'Not authorized' }, status: :unauthorized
+    if service_request.user_id != @current_user.id && !@current_user.admin?
+      return render json: { error: 'Not authorized' }, status: :forbidden
     end
 
-    if service_request.stripe_payment_intent_id.blank?
-      return render json: { error: 'No stripe payment associated' }, status: :unprocessable_entity
+    return render json: service_request, status: :ok if service_request.paid?
+
+    intent_id = params[:payment_intent_id].presence || service_request.stripe_payment_intent_id
+    if intent_id.blank? || intent_id != service_request.stripe_payment_intent_id
+      return render json: { error: 'Invalid payment intent' }, status: :unprocessable_entity
     end
 
     begin
-      intent = Stripe::PaymentIntent.retrieve(service_request.stripe_payment_intent_id)
-
+      intent = Stripe::PaymentIntent.retrieve(intent_id)
       if intent.status == 'succeeded'
-        service_request.update(payment_status: :paid)
-        render json: { status: 'success', payment_status: service_request.payment_status }
+        mark_request_paid(service_request)
+        render json: service_request, status: :ok
       else
-        render json: { error: "Stripe payment status is #{intent.status}" }, status: :unprocessable_entity
+        render json: { error: "Payment not completed (status: #{intent.status})" }, status: :unprocessable_entity
       end
     rescue Stripe::StripeError => e
       render json: { error: e.message }, status: :unprocessable_entity
+    end
+  end
+
+  def webhook
+    payload = request.body.read
+    sig_header = request.env['HTTP_STRIPE_SIGNATURE']
+    endpoint_secret = ENV['STRIPE_WEBHOOK_SECRET']
+
+    if endpoint_secret.blank?
+      return render json: { error: 'Webhook secret not configured' }, status: :service_unavailable
+    end
+
+    begin
+      event = Stripe::Webhook.construct_event(payload, sig_header, endpoint_secret)
+    rescue JSON::ParserError, Stripe::SignatureVerificationError => e
+      return render json: { error: e.message }, status: :bad_request
+    end
+
+    if event.type == 'payment_intent.succeeded'
+      payment_intent = event.data.object
+      service_request = ServiceRequest.find_by(stripe_payment_intent_id: payment_intent.id) ||
+                        ServiceRequest.find_by(id: payment_intent.metadata['service_request_id'])
+      mark_request_paid(service_request) if service_request
+    end
+
+    head :ok
+  end
+
+  private
+
+  def mark_request_paid(service_request)
+    return if service_request.paid?
+
+    service_request.update!(payment_status: :paid)
+
+    if service_request.provider.present?
+      Notification.create(
+        user: service_request.provider,
+        title: "Payment Received",
+        message: "Payment of $#{'%.2f' % service_request.price} received for #{service_request.service_type} at #{service_request.address}.",
+        link: "/provider",
+        related: service_request
+      )
     end
   end
 end

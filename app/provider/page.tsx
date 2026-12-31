@@ -18,8 +18,8 @@ import { Input } from "@/components/ui/input";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { CompleteJobDialog } from "@/components/complete-job-dialog";
 import { JobsMap } from "@/components/jobs-map";
-
 import { useRouter } from "next/navigation";
+import { apiFetch, clearAuthSession, getAuthToken, getCurrentUserId, getStoredUser } from "@/lib/api";
 
 interface Job {
     id: number;
@@ -28,17 +28,28 @@ interface Job {
     scheduled_date: string;
     status: string;
     provider_id?: number;
-    price?: string; // Optional if we add it later
+    price?: string;
+    latitude?: number | string | null;
+    longitude?: number | string | null;
 }
 
-// Helper to decode JWT to get user ID
-const parseJwt = (token: string) => {
-    try {
-        return JSON.parse(atob(token.split('.')[1]));
-    } catch (e) {
-        return null;
-    }
-};
+interface ReviewItem {
+    id: number;
+    rating: number;
+    comment?: string;
+    created_at: string;
+    reviewer?: {
+        email: string;
+    };
+}
+
+interface UserProfile {
+    id: number;
+    email: string;
+    role: string;
+    created_at: string;
+    profile_picture_url?: string | null;
+}
 
 export default function ProviderDashboard() {
     const router = useRouter();
@@ -47,14 +58,15 @@ export default function ProviderDashboard() {
     const [userId, setUserId] = useState<number | null>(null);
     const [rating, setRating] = useState<number>(0);
     const [earnings, setEarnings] = useState<number>(0);
-
-    const [reviews, setReviews] = useState<any[]>([]);
+    const [reviews, setReviews] = useState<ReviewItem[]>([]);
     const [loading, setLoading] = useState(true);
+    const [busyJobId, setBusyJobId] = useState<number | null>(null);
 
     // Profile and controlled tab states
     const [activeTab, setActiveTab] = useState("available");
-    const [profileUser, setProfileUser] = useState<any>(null);
+    const [profileUser, setProfileUser] = useState<UserProfile | null>(null);
     const [profileUploading, setProfileUploading] = useState(false);
+    const [profileStatus, setProfileStatus] = useState<{ type: "success" | "error"; text: string } | null>(null);
     const [selectedFile, setSelectedFile] = useState<File | null>(null);
     const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
@@ -72,59 +84,43 @@ export default function ProviderDashboard() {
     };
 
     const fetchJobs = useCallback(async () => {
-        const token = localStorage.getItem("token");
-        if (!token) {
+        const token = getAuthToken();
+        const currentId = getCurrentUserId();
+        if (!token || !currentId) {
             router.push("/login");
             return;
         }
 
-        const user = JSON.parse(localStorage.getItem("user") || "{}");
-        if (user.role === "homeowner") {
+        const user = getStoredUser();
+        if (user?.role === "homeowner") {
             router.push("/dashboard");
             return;
         }
 
-        const decoded = parseJwt(token);
-        if (decoded?.user_id) {
-            setUserId(decoded.user_id);
-            const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-            // Fetch user profile for rating and reviews
-            fetch(`${apiUrl}/users/${decoded.user_id}`, {
-                headers: {
-                    "Authorization": `Bearer ${token}`
-                }
-            })
-                .then(res => res.json())
-                .then(data => {
-                    setProfileUser(data);
-                    if (data.average_rating) setRating(data.average_rating);
-                    if (data.total_earnings) setEarnings(data.total_earnings);
-                    if (data.provided_reviews) setReviews(data.provided_reviews);
-                });
-        }
+        setUserId(currentId);
 
         try {
-            // Fetch Available Jobs (pending)
-            const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-            const availableRes = await fetch(`${apiUrl}/service_requests?status=pending`, {
-                headers: { "Authorization": `Bearer ${token}` }
-            });
+            const [profileRes, availableRes, myJobsRes] = await Promise.all([
+                apiFetch(`/users/${currentId}`),
+                apiFetch("/service_requests?status=pending"),
+                apiFetch(`/service_requests?provider_id=${currentId}`),
+            ]);
+
+            if (profileRes.ok) {
+                const data = await profileRes.json();
+                setProfileUser(data);
+                setRating(data.average_rating || 0);
+                setEarnings(data.total_earnings || 0);
+                setReviews(data.provided_reviews || []);
+            }
+
             if (availableRes.ok) {
                 setAvailableJobs(await availableRes.json());
             }
 
-            // Fetch My Jobs (where provider_id = me)
-            // Note: We need the user ID from the token for this query
-            if (decoded?.user_id) {
-                const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-                const myJobsRes = await fetch(`${apiUrl}/service_requests?provider_id=${decoded.user_id}`, {
-                    headers: { "Authorization": `Bearer ${token}` }
-                });
-                if (myJobsRes.ok) {
-                    setMyJobs(await myJobsRes.json());
-                }
+            if (myJobsRes.ok) {
+                setMyJobs(await myJobsRes.json());
             }
-
         } catch (error) {
             console.error("Failed to fetch jobs", error);
         } finally {
@@ -137,55 +133,42 @@ export default function ProviderDashboard() {
     }, [fetchJobs]);
 
     const acceptJob = async (jobId: number) => {
-        const token = localStorage.getItem("token");
-        if (!token) return;
-
+        setBusyJobId(jobId);
         try {
-            const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-            const res = await fetch(`${apiUrl}/service_requests/${jobId}`, {
+            const res = await apiFetch(`/service_requests/${jobId}`, {
                 method: "PATCH",
-                headers: {
-                    "Content-Type": "application/json",
-                    "Authorization": `Bearer ${token}`
-                },
                 body: JSON.stringify({
-                    service_request: { status: "accepted" }
-                })
+                    service_request: { status: "accepted" },
+                }),
             });
 
             if (res.ok) {
-                // Refresh lists
-                fetchJobs();
+                await fetchJobs();
             } else {
                 console.error("Failed to accept job");
             }
         } catch (err) {
             console.error("Error accepting job:", err);
+        } finally {
+            setBusyJobId(null);
         }
     };
 
     const completeJob = async (jobId: number, afterPhotoFile?: File | null) => {
-        const token = localStorage.getItem("token");
-        if (!token) return;
-
         try {
-            const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
             const formData = new FormData();
             formData.append("service_request[status]", "completed");
             if (afterPhotoFile) {
                 formData.append("service_request[after_picture]", afterPhotoFile);
             }
 
-            const res = await fetch(`${apiUrl}/service_requests/${jobId}`, {
+            const res = await apiFetch(`/service_requests/${jobId}`, {
                 method: "PATCH",
-                headers: {
-                    "Authorization": `Bearer ${token}`
-                },
-                body: formData
+                body: formData,
             });
 
             if (res.ok) {
-                fetchJobs();
+                await fetchJobs();
             }
         } catch (err) {
             console.error("Error completing job:", err);
@@ -198,8 +181,7 @@ export default function ProviderDashboard() {
     };
 
     const handleLogout = () => {
-        localStorage.removeItem("token");
-        localStorage.removeItem("user");
+        clearAuthSession();
         router.push("/login");
     };
 
@@ -208,6 +190,7 @@ export default function ProviderDashboard() {
             const file = e.target.files[0];
             setSelectedFile(file);
             setPreviewUrl(URL.createObjectURL(file));
+            setProfileStatus(null);
         }
     };
 
@@ -215,19 +198,15 @@ export default function ProviderDashboard() {
         if (!selectedFile || !profileUser) return;
 
         setProfileUploading(true);
-        const token = localStorage.getItem("token");
+        setProfileStatus(null);
 
         try {
             const formData = new FormData();
             formData.append("user[profile_picture]", selectedFile);
 
-            const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-            const res = await fetch(`${apiUrl}/users/${profileUser.id}`, {
+            const res = await apiFetch(`/users/${profileUser.id}`, {
                 method: "PUT",
-                headers: {
-                    "Authorization": `Bearer ${token}`
-                },
-                body: formData
+                body: formData,
             });
 
             if (res.ok) {
@@ -235,36 +214,35 @@ export default function ProviderDashboard() {
                 setProfileUser(updatedUser);
                 setSelectedFile(null);
                 setPreviewUrl(null);
-                alert("Profile picture updated successfully!");
+                setProfileStatus({ type: "success", text: "Profile picture updated successfully." });
             } else {
-                console.error("Upload failed");
-                alert("Failed to upload image.");
+                setProfileStatus({ type: "error", text: "Failed to upload image." });
             }
         } catch (error) {
             console.error("Error uploading", error);
+            setProfileStatus({ type: "error", text: "Error uploading image." });
         } finally {
             setProfileUploading(false);
         }
     };
 
-
-
     interface JobCardProps {
         job: Job;
         isMyJob: boolean;
+        isBusy: boolean;
         onAccept: (id: number) => void;
         onComplete: (id: number) => void;
         onChat: (id: number) => void;
     }
 
-    const JobCard = ({ job, isMyJob, onAccept, onComplete, onChat }: JobCardProps) => (
-        <motion.div whileHover={{ scale: 1.02 }} transition={{ type: "spring", stiffness: 300 }}>
-            <Card className="overflow-hidden cursor-pointer hover:shadow-lg transition-shadow">
+    const JobCard = ({ job, isMyJob, isBusy, onAccept, onComplete, onChat }: JobCardProps) => (
+        <motion.div whileHover={{ scale: 1.01 }} transition={{ type: "spring", stiffness: 300 }}>
+            <Card className="overflow-hidden hover:shadow-lg transition-shadow">
                 <CardHeader className="pb-2">
                     <div className="flex justify-between items-start">
                         <div className="space-y-1">
                             <CardTitle className="text-lg capitalize">
-                                {job.service_type === 'mowing' ? 'Lawn Mowing' : job.service_type}
+                                {job.service_type === "mowing" ? "Lawn Mowing" : job.service_type}
                             </CardTitle>
                             <p className="text-sm text-muted-foreground flex items-center gap-1">
                                 <MapPin className="h-3 w-3" /> {job.address}
@@ -272,9 +250,8 @@ export default function ProviderDashboard() {
                         </div>
                         <div className="text-right">
                             <span className="text-lg font-bold text-green-600 dark:text-green-400">
-                                ${job.price || '45.00'}
+                                ${job.price || "45.00"}
                             </span>
-                            <p className="text-xs text-muted-foreground">1.2 mi</p>
                         </div>
                     </div>
                 </CardHeader>
@@ -283,20 +260,37 @@ export default function ProviderDashboard() {
                         <Calendar className="h-4 w-4" /> {job.scheduled_date}
                     </div>
                     <div className="flex gap-2 flex-wrap">
-                        <Badge variant={job.status === 'accepted' ? 'default' : (job.status === 'completed' ? 'secondary' : 'outline')} className={cn("font-normal capitalize", job.status === 'completed' && "bg-green-100 text-green-800 hover:bg-green-100")}>
+                        <Badge
+                            variant={
+                                job.status === "accepted"
+                                    ? "default"
+                                    : job.status === "completed"
+                                      ? "secondary"
+                                      : "outline"
+                            }
+                            className={cn(
+                                "font-normal capitalize",
+                                job.status === "completed" &&
+                                    "bg-green-100 text-green-800 hover:bg-green-100 dark:bg-green-900/40 dark:text-green-300"
+                            )}
+                        >
                             {job.status}
                         </Badge>
                     </div>
                 </CardContent>
                 <CardFooter className="pt-2 bg-slate-50 dark:bg-slate-900/50">
                     {isMyJob ? (
-                        job.status === 'completed' ? (
+                        job.status === "completed" ? (
                             <Button className="w-full" variant="outline" disabled>
                                 <CheckCircle2 className="mr-2 h-4 w-4" /> Completed
                             </Button>
                         ) : (
                             <div className="flex gap-2 w-full">
-                                <Button className="flex-1" variant="default" onClick={() => onComplete(job.id)}>
+                                <Button
+                                    className="flex-1"
+                                    variant="default"
+                                    onClick={() => onComplete(job.id)}
+                                >
                                     Mark Complete
                                 </Button>
                                 <Button variant="secondary" size="icon" onClick={() => onChat(job.id)}>
@@ -305,7 +299,9 @@ export default function ProviderDashboard() {
                             </div>
                         )
                     ) : (
-                        <Button className="w-full" onClick={() => onAccept(job.id)}>Accept Job</Button>
+                        <Button className="w-full" disabled={isBusy} onClick={() => onAccept(job.id)}>
+                            {isBusy ? "Accepting..." : "Accept Job"}
+                        </Button>
                     )}
                 </CardFooter>
             </Card>
@@ -317,13 +313,16 @@ export default function ProviderDashboard() {
             <header className="bg-white dark:bg-card border-b sticky top-0 z-10">
                 <div className="container flex h-16 items-center justify-between">
                     <Link href="/" className="flex items-center gap-2 font-bold text-xl text-primary">
-                        <span>Edger</span> <span className="text-xs bg-primary/10 text-primary px-2 py-0.5 rounded-full">Pro</span>
+                        <span>Edger</span>{" "}
+                        <span className="text-xs bg-primary/10 text-primary px-2 py-0.5 rounded-full">Pro</span>
                     </Link>
-                    <div className="flex items-center gap-4">
+                    <div className="flex items-center gap-2 sm:gap-4">
                         <ThemeToggle />
                         <NotificationsMenu />
-                        <div className="text-right">
-                            <div className="text-sm font-medium text-muted-foreground">My Earnings: ${earnings.toFixed(2)}</div>
+                        <div className="text-right hidden sm:block">
+                            <div className="text-sm font-medium text-muted-foreground">
+                                My Earnings: ${earnings.toFixed(2)}
+                            </div>
                             {rating > 0 && (
                                 <div className="text-xs font-bold text-yellow-500 flex items-center justify-end gap-1">
                                     <Star className="h-3 w-3 fill-yellow-500" /> {rating} Rating
@@ -340,16 +339,23 @@ export default function ProviderDashboard() {
                 </div>
             </header>
 
-            <main className="container py-8 max-w-lg mx-auto">
-                <h1 className="text-2xl font-bold mb-6">Provider Dashboard</h1>
+            <main className="container py-8 max-w-4xl mx-auto">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-6">
+                    <h1 className="text-2xl font-bold">Provider Dashboard</h1>
+                    <div className="sm:hidden text-sm font-medium text-muted-foreground">
+                        Earnings: ${earnings.toFixed(2)}
+                    </div>
+                </div>
 
                 <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
                     <TabsList className="grid w-full grid-cols-4 mb-6">
                         <TabsTrigger value="available" className="flex items-center gap-2">
-                            <Briefcase className="h-4 w-4" /> Available Jobs
+                            <Briefcase className="h-4 w-4" /> <span className="hidden sm:inline">Available Jobs</span>
+                            <span className="sm:hidden">Jobs</span>
                         </TabsTrigger>
                         <TabsTrigger value="schedule" className="flex items-center gap-2">
-                            <CheckCircle2 className="h-4 w-4" /> My Schedule
+                            <CheckCircle2 className="h-4 w-4" /> <span className="hidden sm:inline">My Schedule</span>
+                            <span className="sm:hidden">Schedule</span>
                         </TabsTrigger>
                         <TabsTrigger value="reviews" className="flex items-center gap-2">
                             <Star className="h-4 w-4" /> Reviews
@@ -362,47 +368,53 @@ export default function ProviderDashboard() {
                     <TabsContent value="available" className="space-y-4">
                         {!loading && availableJobs.length > 0 && (
                             <div className="mb-2 space-y-2">
-                                <h3 className="text-sm font-semibold text-muted-foreground">Nearby Job Locations Map</h3>
+                                <h3 className="text-sm font-semibold text-muted-foreground">
+                                    Nearby Job Locations Map
+                                </h3>
                                 <JobsMap
-                                    pins={availableJobs.map(job => ({
-                                        id: job.id,
-                                        title: job.service_type,
-                                        address: job.address,
-                                        latitude: Number(job.latitude),
-                                        longitude: Number(job.longitude),
-                                        price: job.price || "45.00"
-                                    })).filter(p => p.latitude && p.longitude)}
+                                    pins={availableJobs
+                                        .map((job) => ({
+                                            id: job.id,
+                                            title: job.service_type,
+                                            address: job.address,
+                                            latitude: Number(job.latitude),
+                                            longitude: Number(job.longitude),
+                                            price: job.price || "45.00",
+                                        }))
+                                        .filter((p) => p.latitude && p.longitude)}
                                 />
                             </div>
                         )}
                         {loading ? (
-                            <div className="space-y-4">
-                                <Skeleton className="h-48 w-full rounded-xl" />
+                            <div className="grid md:grid-cols-2 gap-4">
                                 <Skeleton className="h-48 w-full rounded-xl" />
                                 <Skeleton className="h-48 w-full rounded-xl" />
                             </div>
                         ) : availableJobs.length > 0 ? (
-                            <AnimatePresence>
-                                {availableJobs.map((job, index) => (
-                                    <motion.div
-                                        key={job.id}
-                                        initial={{ opacity: 0, y: 20 }}
-                                        animate={{ opacity: 1, y: 0 }}
-                                        exit={{ opacity: 0, scale: 0.95 }}
-                                        transition={{ duration: 0.3, delay: index * 0.1 }}
-                                    >
-                                        <JobCard
-                                            job={job}
-                                            isMyJob={false}
-                                            onAccept={acceptJob}
-                                            onComplete={handleCompleteClick}
-                                            onChat={handleChat}
-                                        />
-                                    </motion.div>
-                                ))}
-                            </AnimatePresence>
+                            <div className="grid md:grid-cols-2 gap-4">
+                                <AnimatePresence>
+                                    {availableJobs.map((job, index) => (
+                                        <motion.div
+                                            key={job.id}
+                                            initial={{ opacity: 0, y: 20 }}
+                                            animate={{ opacity: 1, y: 0 }}
+                                            exit={{ opacity: 0, scale: 0.95 }}
+                                            transition={{ duration: 0.3, delay: index * 0.05 }}
+                                        >
+                                            <JobCard
+                                                job={job}
+                                                isMyJob={false}
+                                                isBusy={busyJobId === job.id}
+                                                onAccept={acceptJob}
+                                                onComplete={handleCompleteClick}
+                                                onChat={handleChat}
+                                            />
+                                        </motion.div>
+                                    ))}
+                                </AnimatePresence>
+                            </div>
                         ) : (
-                            <div className="text-center py-10 text-muted-foreground border-2 border-dashed rounded-lg">
+                            <div className="text-center py-10 text-muted-foreground border-2 border-dashed rounded-lg bg-card">
                                 <p>No new jobs available in your area.</p>
                             </div>
                         )}
@@ -411,46 +423,53 @@ export default function ProviderDashboard() {
                     <TabsContent value="schedule" className="space-y-4">
                         {!loading && myJobs.length > 0 && (
                             <div className="mb-2 space-y-2">
-                                <h3 className="text-sm font-semibold text-muted-foreground">My Scheduled Job Locations Map</h3>
+                                <h3 className="text-sm font-semibold text-muted-foreground">
+                                    My Scheduled Job Locations Map
+                                </h3>
                                 <JobsMap
-                                    pins={myJobs.map(job => ({
-                                        id: job.id,
-                                        title: job.service_type,
-                                        address: job.address,
-                                        latitude: Number(job.latitude),
-                                        longitude: Number(job.longitude),
-                                        price: job.price || "45.00"
-                                    })).filter(p => p.latitude && p.longitude)}
+                                    pins={myJobs
+                                        .map((job) => ({
+                                            id: job.id,
+                                            title: job.service_type,
+                                            address: job.address,
+                                            latitude: Number(job.latitude),
+                                            longitude: Number(job.longitude),
+                                            price: job.price || "45.00",
+                                        }))
+                                        .filter((p) => p.latitude && p.longitude)}
                                 />
                             </div>
                         )}
                         {loading ? (
-                            <div className="space-y-4">
+                            <div className="grid md:grid-cols-2 gap-4">
                                 <Skeleton className="h-48 w-full rounded-xl" />
                                 <Skeleton className="h-48 w-full rounded-xl" />
                             </div>
                         ) : myJobs.length > 0 ? (
-                            <AnimatePresence>
-                                {myJobs.map((job, index) => (
-                                    <motion.div
-                                        key={job.id}
-                                        initial={{ opacity: 0, y: 20 }}
-                                        animate={{ opacity: 1, y: 0 }}
-                                        exit={{ opacity: 0, scale: 0.95 }}
-                                        transition={{ duration: 0.3, delay: index * 0.1 }}
-                                    >
-                                        <JobCard
-                                            job={job}
-                                            isMyJob={true}
-                                            onAccept={acceptJob}
-                                            onComplete={handleCompleteClick}
-                                            onChat={handleChat}
-                                        />
-                                    </motion.div>
-                                ))}
-                            </AnimatePresence>
+                            <div className="grid md:grid-cols-2 gap-4">
+                                <AnimatePresence>
+                                    {myJobs.map((job, index) => (
+                                        <motion.div
+                                            key={job.id}
+                                            initial={{ opacity: 0, y: 20 }}
+                                            animate={{ opacity: 1, y: 0 }}
+                                            exit={{ opacity: 0, scale: 0.95 }}
+                                            transition={{ duration: 0.3, delay: index * 0.05 }}
+                                        >
+                                            <JobCard
+                                                job={job}
+                                                isMyJob={true}
+                                                isBusy={busyJobId === job.id}
+                                                onAccept={acceptJob}
+                                                onComplete={handleCompleteClick}
+                                                onChat={handleChat}
+                                            />
+                                        </motion.div>
+                                    ))}
+                                </AnimatePresence>
+                            </div>
                         ) : (
-                            <div className="text-center py-10 text-muted-foreground border-2 border-dashed rounded-lg">
+                            <div className="text-center py-10 text-muted-foreground border-2 border-dashed rounded-lg bg-card">
                                 <p>You haven&apos;t accepted any jobs yet.</p>
                             </div>
                         )}
@@ -469,7 +488,7 @@ export default function ProviderDashboard() {
                                         key={review.id}
                                         initial={{ opacity: 0, x: -20 }}
                                         animate={{ opacity: 1, x: 0 }}
-                                        transition={{ duration: 0.3, delay: index * 0.1 }}
+                                        transition={{ duration: 0.3, delay: index * 0.05 }}
                                     >
                                         <Card>
                                             <CardHeader className="pb-2">
@@ -479,14 +498,18 @@ export default function ProviderDashboard() {
                                                             <Briefcase className="h-4 w-4 text-primary" />
                                                         </div>
                                                         <div>
-                                                            <p className="font-medium text-sm">{review.reviewer?.email || "Homeowner"}</p>
+                                                            <p className="font-medium text-sm">
+                                                                {review.reviewer?.email || "Homeowner"}
+                                                            </p>
                                                             <div className="flex items-center gap-1">
                                                                 {Array.from({ length: 5 }).map((_, i) => (
                                                                     <Star
                                                                         key={i}
                                                                         className={cn(
                                                                             "h-3 w-3",
-                                                                            i < review.rating ? "fill-yellow-500 text-yellow-500" : "text-muted-foreground"
+                                                                            i < review.rating
+                                                                                ? "fill-yellow-500 text-yellow-500"
+                                                                                : "text-muted-foreground"
                                                                         )}
                                                                     />
                                                                 ))}
@@ -499,14 +522,16 @@ export default function ProviderDashboard() {
                                                 </div>
                                             </CardHeader>
                                             <CardContent>
-                                                <p className="text-sm text-gray-600 dark:text-gray-300">&quot;{review.comment}&quot;</p>
+                                                <p className="text-sm text-muted-foreground">
+                                                    &quot;{review.comment}&quot;
+                                                </p>
                                             </CardContent>
                                         </Card>
                                     </motion.div>
                                 ))}
                             </AnimatePresence>
                         ) : (
-                            <div className="text-center py-10 text-muted-foreground border-2 border-dashed rounded-lg">
+                            <div className="text-center py-10 text-muted-foreground border-2 border-dashed rounded-lg bg-card">
                                 <p>No reviews yet. Complete jobs to earn reviews!</p>
                             </div>
                         )}
@@ -517,12 +542,17 @@ export default function ProviderDashboard() {
                             <Card>
                                 <CardHeader>
                                     <CardTitle>Profile Settings</CardTitle>
-                                    <CardDescription>Manage your account details and public profile.</CardDescription>
+                                    <CardDescription>
+                                        Manage your account details and public profile.
+                                    </CardDescription>
                                 </CardHeader>
                                 <CardContent className="space-y-6">
                                     <div className="flex flex-col items-center gap-4">
                                         <Avatar className="h-24 w-24 border-2 border-primary/10">
-                                            <AvatarImage src={previewUrl || profileUser.profile_picture_url} alt={profileUser.email} />
+                                            <AvatarImage
+                                                src={previewUrl || profileUser.profile_picture_url || undefined}
+                                                alt={profileUser.email}
+                                            />
                                             <AvatarFallback className="text-2xl bg-primary/5">
                                                 {profileUser.email?.[0]?.toUpperCase() || "U"}
                                             </AvatarFallback>
@@ -530,13 +560,30 @@ export default function ProviderDashboard() {
 
                                         <div className="grid w-full max-w-sm items-center gap-1.5">
                                             <Label htmlFor="picture">Profile Picture</Label>
-                                            <Input id="picture" type="file" onChange={handleFileChange} accept="image/*" />
+                                            <Input
+                                                id="picture"
+                                                type="file"
+                                                onChange={handleFileChange}
+                                                accept="image/*"
+                                            />
                                         </div>
 
                                         {selectedFile && (
                                             <Button onClick={handleUpload} disabled={profileUploading}>
                                                 {profileUploading ? "Uploading..." : "Save New Picture"}
                                             </Button>
+                                        )}
+
+                                        {profileStatus && (
+                                            <p
+                                                className={
+                                                    profileStatus.type === "success"
+                                                        ? "text-sm text-green-600 font-medium"
+                                                        : "text-sm text-destructive font-medium"
+                                                }
+                                            >
+                                                {profileStatus.text}
+                                            </p>
                                         )}
                                     </div>
 
@@ -564,7 +611,7 @@ export default function ProviderDashboard() {
                                 </div>
                             </Card>
                         ) : (
-                            <div className="text-center py-10">Loading profile...</div>
+                            <div className="text-center py-10 text-muted-foreground">Loading profile...</div>
                         )}
                     </TabsContent>
                 </Tabs>
@@ -583,6 +630,6 @@ export default function ProviderDashboard() {
                 onOpenChange={setIsCompleteDialogOpen}
                 onSuccess={completeJob}
             />
-        </div >
+        </div>
     );
 }

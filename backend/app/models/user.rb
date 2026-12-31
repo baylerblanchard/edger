@@ -8,12 +8,17 @@ class User < ApplicationRecord
 
   enum :role, { homeowner: 'homeowner', provider: 'provider', admin: 'admin' }
 
-  validates :email, presence: true, uniqueness: true
-  validates :password, presence: true, length: { minimum: 6 }
+  validates :email, presence: true, uniqueness: { case_sensitive: false }
+  validates :password, presence: true, length: { minimum: 6 }, if: -> { new_record? || !password.nil? }
 
   scope :homeowners, -> { where(role: 'homeowner') }
   scope :providers, -> { where(role: 'provider') }
   scope :admins, -> { where(role: 'admin') }
+
+  def as_json(options = {})
+    existing_except = Array(options[:except]).map(&:to_sym)
+    super(options.merge(except: (existing_except + [:password_digest]).uniq))
+  end
 
   def average_rating
     return 0 if provided_reviews.empty?
@@ -21,13 +26,13 @@ class User < ApplicationRecord
   end
 
   def total_earnings
-    # Sum the price of all completed service requests where this user is the provider
     ServiceRequest.where(provider: self, status: 'completed').sum(:price).to_f
   end
 
   def profile_picture_url
     return nil unless profile_picture.attached?
-    Rails.application.routes.url_helpers.rails_blob_url(profile_picture, host: "http://localhost:3001")
+    base_url = ENV.fetch("API_BASE_URL", "http://localhost:3001")
+    Rails.application.routes.url_helpers.rails_blob_url(profile_picture, host: base_url)
   end
 
   def is_admin?

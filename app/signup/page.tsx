@@ -9,55 +9,58 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Leaf } from "lucide-react";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import {
+    apiFetch,
+    getAuthToken,
+    getDashboardPathForRole,
+    getStoredUser,
+    setAuthSession,
+} from "@/lib/api";
 
 export default function SignupPage() {
     const router = useRouter();
     const [formData, setFormData] = useState({ email: "", password: "", role: "homeowner" });
     const [error, setError] = useState("");
+    const [isSubmitting, setIsSubmitting] = useState(false);
 
     useEffect(() => {
-        const token = localStorage.getItem("token");
+        const token = getAuthToken();
         if (token) {
-            const user = JSON.parse(localStorage.getItem("user") || "{}");
-            if (user.role === "admin") {
-                router.push("/admin");
-            } else if (user.role === "provider") {
-                router.push("/provider");
-            } else {
-                router.push("/dashboard");
-            }
+            const user = getStoredUser();
+            router.push(getDashboardPathForRole(user?.role));
         }
     }, [router]);
 
     const handleSignup = async (e: React.FormEvent) => {
         e.preventDefault();
         setError("");
+        setIsSubmitting(true);
 
         try {
-            const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-            const res = await fetch(`${apiUrl}/auth/signup`, {
+            const res = await apiFetch("/auth/signup", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                skipAuth: true,
+                skipAuthRedirect: true,
                 body: JSON.stringify(formData),
             });
 
             if (res.ok) {
                 const data = await res.json();
-                localStorage.setItem("token", data.token);
-                localStorage.setItem("user", JSON.stringify({ email: data.username, role: data.role }));
+                setAuthSession(data);
 
-                // Redirect based on role
-                if (formData.role === "provider") {
+                if (data.role === "provider") {
                     router.push("/provider");
                 } else {
                     router.push("/request");
                 }
             } else {
-                const errData = await res.json();
+                const errData = await res.json().catch(() => ({}));
                 setError(errData.errors ? errData.errors.join(", ") : "Signup failed");
             }
-        } catch (err) {
-            setError("Something went wrong. Please try again.");
+        } catch {
+            setError("Unable to reach the server. Please make sure the backend is running.");
+        } finally {
+            setIsSubmitting(false);
         }
     };
 
@@ -91,6 +94,7 @@ export default function SignupPage() {
                             <Input
                                 id="password"
                                 type="password"
+                                minLength={6}
                                 required
                                 value={formData.password}
                                 onChange={(e) => setFormData({ ...formData, password: e.target.value })}
@@ -116,9 +120,9 @@ export default function SignupPage() {
                             </RadioGroup>
                         </div>
 
-                        {error && <p className="text-sm text-red-500 font-medium">{error}</p>}
-                        <Button type="submit" className="w-full">
-                            Sign Up
+                        {error && <p className="text-sm text-destructive font-medium">{error}</p>}
+                        <Button type="submit" className="w-full" disabled={isSubmitting}>
+                            {isSubmitting ? "Creating Account..." : "Sign Up"}
                         </Button>
                     </form>
                 </CardContent>

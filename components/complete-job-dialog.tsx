@@ -47,7 +47,7 @@ export function CompleteJobDialog({ jobId, open, onOpenChange, onSuccess }: Comp
                 <DialogHeader>
                     <DialogTitle>Complete Job Verification</DialogTitle>
                     <DialogDescription>
-                        Please upload an "After" photo of the completed lawn service. This builds trust and ensures QA satisfaction.
+                        Please upload an &ldquo;After&rdquo; photo of the completed lawn service. This builds trust and ensures QA satisfaction.
                     </DialogDescription>
                 </DialogHeader>
 
@@ -61,6 +61,7 @@ export function CompleteJobDialog({ jobId, open, onOpenChange, onSuccess }: Comp
                             disabled={isSubmitting}
                         />
                         {previewUrl ? (
+                            // eslint-disable-next-line @next/next/no-img-element
                             <img
                                 src={previewUrl}
                                 alt="After lawn preview"
@@ -71,7 +72,7 @@ export function CompleteJobDialog({ jobId, open, onOpenChange, onSuccess }: Comp
                                 <div className="p-3 bg-muted rounded-full w-fit mx-auto">
                                     <ImageIcon className="h-6 w-6 text-muted-foreground" />
                                 </div>
-                                <div className="text-sm font-medium">Click or Drag "After" photo here</div>
+                                <div className="text-sm font-medium">Click or Drag &ldquo;After&rdquo; photo here</div>
                                 <div className="text-xs text-muted-foreground">PNG, JPG or WEBP up to 5MB</div>
                             </div>
                         )}

@@ -8,36 +8,37 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import Link from "next/link";
-import { ArrowLeft, Upload, User as UserIcon, Mail } from "lucide-react";
+import { ArrowLeft, User as UserIcon, Mail } from "lucide-react";
+import { apiFetch, getAuthToken, getCurrentUserId, getDashboardPathForRole } from "@/lib/api";
+
+interface UserProfile {
+    id: number;
+    email: string;
+    role: string;
+    created_at: string;
+    profile_picture_url?: string | null;
+}
 
 export default function ProfilePage() {
     const router = useRouter();
-    const [user, setUser] = useState<any>(null);
+    const [user, setUser] = useState<UserProfile | null>(null);
     const [loading, setLoading] = useState(true);
     const [uploading, setUploading] = useState(false);
     const [selectedFile, setSelectedFile] = useState<File | null>(null);
     const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+    const [statusMessage, setStatusMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
     useEffect(() => {
-        const token = localStorage.getItem("token");
-        if (!token) {
+        const token = getAuthToken();
+        const userId = getCurrentUserId();
+        if (!token || !userId) {
             router.push("/login");
             return;
         }
 
         const fetchUser = async () => {
             try {
-                // Get user ID from token
-                const payload = JSON.parse(atob(token.split('.')[1]));
-                const userId = payload.user_id;
-
-                const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-                const res = await fetch(`${apiUrl}/users/${userId}`, {
-                    headers: {
-                        "Authorization": `Bearer ${token}`
-                    }
-                });
-
+                const res = await apiFetch(`/users/${userId}`);
                 if (res.ok) {
                     const userData = await res.json();
                     setUser(userData);
@@ -57,6 +58,7 @@ export default function ProfilePage() {
             const file = e.target.files[0];
             setSelectedFile(file);
             setPreviewUrl(URL.createObjectURL(file));
+            setStatusMessage(null);
         }
     };
 
@@ -64,20 +66,15 @@ export default function ProfilePage() {
         if (!selectedFile || !user) return;
 
         setUploading(true);
-        const token = localStorage.getItem("token");
+        setStatusMessage(null);
 
         try {
             const formData = new FormData();
             formData.append("user[profile_picture]", selectedFile);
 
-            const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-            const res = await fetch(`${apiUrl}/users/${user.id}`, {
-                method: "PUT", // or PATCH
-                headers: {
-                    "Authorization": `Bearer ${token}`
-                    // Note: Content-Type header is explicitly NOT set so browser sets the boundary for FormData
-                },
-                body: formData
+            const res = await apiFetch(`/users/${user.id}`, {
+                method: "PUT",
+                body: formData,
             });
 
             if (res.ok) {
@@ -85,27 +82,28 @@ export default function ProfilePage() {
                 setUser(updatedUser);
                 setSelectedFile(null);
                 setPreviewUrl(null);
-                // Force reload or just update state
-                alert("Profile picture updated successfully!");
+                setStatusMessage({ type: "success", text: "Profile picture updated successfully." });
             } else {
-                console.error("Upload failed");
-                alert("Failed to upload image.");
+                setStatusMessage({ type: "error", text: "Failed to upload profile picture." });
             }
         } catch (error) {
             console.error("Error uploading", error);
+            setStatusMessage({ type: "error", text: "An unexpected error occurred while uploading." });
         } finally {
             setUploading(false);
         }
     };
 
-    if (loading) return <div className="p-8 text-center">Loading...</div>;
-    if (!user) return <div className="p-8 text-center">User not found</div>;
+    if (loading) return <div className="p-8 text-center text-muted-foreground">Loading...</div>;
+    if (!user) return <div className="p-8 text-center text-muted-foreground">User not found</div>;
+
+    const backPath = getDashboardPathForRole(user.role);
 
     return (
         <div className="min-h-screen bg-slate-50 dark:bg-background p-4 md:p-8">
             <div className="max-w-md mx-auto">
                 <Button variant="ghost" className="mb-4 pl-0 hover:bg-transparent hover:text-primary" asChild>
-                    <Link href={user.role === "provider" ? "/provider" : "/dashboard"} className="flex items-center gap-2">
+                    <Link href={backPath} className="flex items-center gap-2">
                         <ArrowLeft className="h-4 w-4" /> Back to Dashboard
                     </Link>
                 </Button>
@@ -118,9 +116,9 @@ export default function ProfilePage() {
                     <CardContent className="space-y-6">
                         <div className="flex flex-col items-center gap-4">
                             <Avatar className="h-24 w-24 border-2 border-primary/10">
-                                <AvatarImage src={previewUrl || user.profile_picture_url} alt={user.email} />
+                                <AvatarImage src={previewUrl || user.profile_picture_url || undefined} alt={user.email} />
                                 <AvatarFallback className="text-2xl bg-primary/5">
-                                    {user.email?.[0]?.toUpperCase() || "U"}
+                                    {user.email?.[0]?.toUpperCase()}
                                 </AvatarFallback>
                             </Avatar>
 
@@ -133,6 +131,18 @@ export default function ProfilePage() {
                                 <Button onClick={handleUpload} disabled={uploading}>
                                     {uploading ? "Uploading..." : "Save New Picture"}
                                 </Button>
+                            )}
+
+                            {statusMessage && (
+                                <p
+                                    className={
+                                        statusMessage.type === "success"
+                                            ? "text-sm text-green-600 font-medium"
+                                            : "text-sm text-destructive font-medium"
+                                    }
+                                >
+                                    {statusMessage.text}
+                                </p>
                             )}
                         </div>
 

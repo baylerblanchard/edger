@@ -12,6 +12,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { apiFetch } from "@/lib/api";
 
 interface User {
     id: number;
@@ -23,6 +24,7 @@ interface User {
 export default function UsersPage() {
     const [users, setUsers] = useState<User[]>([]);
     const [loading, setLoading] = useState(true);
+    const [error, setError] = useState<string | null>(null);
 
     useEffect(() => {
         fetchUsers();
@@ -30,18 +32,14 @@ export default function UsersPage() {
 
     const fetchUsers = async () => {
         try {
-            const token = localStorage.getItem("token");
-            const res = await fetch("http://localhost:3001/admin/users", {
-                headers: {
-                    Authorization: `Bearer ${token}`,
-                },
-            });
+            const res = await apiFetch("/admin/users");
             if (res.ok) {
                 const data = await res.json();
                 setUsers(data);
             }
-        } catch (error) {
-            console.error(error);
+        } catch (err) {
+            console.error(err);
+            setError("Failed to load users.");
         } finally {
             setLoading(false);
         }
@@ -49,34 +47,32 @@ export default function UsersPage() {
 
     const deleteUser = async (id: number) => {
         if (!confirm("Are you sure you want to delete this user?")) return;
+        setError(null);
 
         try {
-            const token = localStorage.getItem("token");
-            const res = await fetch(`http://localhost:3001/admin/users/${id}`, {
-                method: 'DELETE',
-                headers: {
-                    Authorization: `Bearer ${token}`,
-                }
+            const res = await apiFetch(`/admin/users/${id}`, {
+                method: "DELETE",
             });
 
             if (res.ok) {
-                setUsers(users.filter(u => u.id !== id));
+                setUsers((prev) => prev.filter((u) => u.id !== id));
             } else {
-                alert("Failed to delete user");
+                setError("Failed to delete user.");
             }
-        } catch (error) {
-            console.error(error);
-            alert("An error occurred");
+        } catch (err) {
+            console.error(err);
+            setError("An error occurred while deleting the user.");
         }
     };
 
-    if (loading) return <div>Loading users...</div>;
+    if (loading) return <div className="text-muted-foreground">Loading users...</div>;
 
     return (
         <div className="space-y-6">
             <h2 className="text-3xl font-bold tracking-tight">Users</h2>
+            {error && <p className="text-sm text-destructive">{error}</p>}
 
-            <div className="rounded-md border">
+            <div className="rounded-md border overflow-x-auto">
                 <Table>
                     <TableHeader>
                         <TableRow>
@@ -93,13 +89,21 @@ export default function UsersPage() {
                                 <TableCell>{user.id}</TableCell>
                                 <TableCell>{user.email}</TableCell>
                                 <TableCell>
-                                    <Badge variant={user.role === 'admin' ? 'default' : user.role === 'provider' ? 'secondary' : 'outline'}>
+                                    <Badge
+                                        variant={
+                                            user.role === "admin"
+                                                ? "default"
+                                                : user.role === "provider"
+                                                  ? "secondary"
+                                                  : "outline"
+                                        }
+                                    >
                                         {user.role}
                                     </Badge>
                                 </TableCell>
                                 <TableCell>{new Date(user.created_at).toLocaleDateString()}</TableCell>
                                 <TableCell className="text-right">
-                                    {user.role !== 'admin' && (
+                                    {user.role !== "admin" && (
                                         <Button
                                             variant="destructive"
                                             size="icon"

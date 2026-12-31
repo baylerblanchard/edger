@@ -8,55 +8,52 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Leaf } from "lucide-react";
+import {
+    apiFetch,
+    getAuthToken,
+    getDashboardPathForRole,
+    getStoredUser,
+    setAuthSession,
+} from "@/lib/api";
 
 export default function LoginPage() {
     const router = useRouter();
     const [formData, setFormData] = useState({ email: "", password: "" });
     const [error, setError] = useState("");
+    const [isSubmitting, setIsSubmitting] = useState(false);
 
     useEffect(() => {
-        const token = localStorage.getItem("token");
+        const token = getAuthToken();
         if (token) {
-            const user = JSON.parse(localStorage.getItem("user") || "{}");
-            if (user.role === "admin") {
-                router.push("/admin");
-            } else if (user.role === "provider") {
-                router.push("/provider");
-            } else {
-                router.push("/dashboard");
-            }
+            const user = getStoredUser();
+            router.push(getDashboardPathForRole(user?.role));
         }
     }, [router]);
 
     const handleLogin = async (e: React.FormEvent) => {
         e.preventDefault();
         setError("");
+        setIsSubmitting(true);
 
         try {
-            const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-            const res = await fetch(`${apiUrl}/auth/login`, {
+            const res = await apiFetch("/auth/login", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                skipAuth: true,
+                skipAuthRedirect: true,
                 body: JSON.stringify(formData),
             });
 
             if (res.ok) {
                 const data = await res.json();
-                localStorage.setItem("token", data.token);
-                localStorage.setItem("user", JSON.stringify({ email: data.username, role: data.role }));
-                
-                if (data.role === "admin") {
-                    router.push("/admin");
-                } else if (data.role === "provider") {
-                    router.push("/provider");
-                } else {
-                    router.push("/dashboard");
-                }
+                setAuthSession(data);
+                router.push(getDashboardPathForRole(data.role));
             } else {
                 setError("Invalid email or password");
             }
-        } catch (err) {
-            setError("Something went wrong. Please try again.");
+        } catch {
+            setError("Unable to reach the server. Please make sure the backend is running.");
+        } finally {
+            setIsSubmitting(false);
         }
     };
 
@@ -88,9 +85,6 @@ export default function LoginPage() {
                         <div className="space-y-2">
                             <div className="flex items-center justify-between">
                                 <Label htmlFor="password">Password</Label>
-                                <Link href="#" className="text-sm text-primary hover:underline">
-                                    Forgot password?
-                                </Link>
                             </div>
                             <Input
                                 id="password"
@@ -100,9 +94,9 @@ export default function LoginPage() {
                                 onChange={(e) => setFormData({ ...formData, password: e.target.value })}
                             />
                         </div>
-                        {error && <p className="text-sm text-red-500 font-medium">{error}</p>}
-                        <Button type="submit" className="w-full">
-                            Sign In
+                        {error && <p className="text-sm text-destructive font-medium">{error}</p>}
+                        <Button type="submit" className="w-full" disabled={isSubmitting}>
+                            {isSubmitting ? "Signing In..." : "Sign In"}
                         </Button>
                     </form>
                 </CardContent>

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AdminSidebar } from "@/components/admin-sidebar";
+import { getAuthToken, getStoredUser } from "@/lib/api";
 
 export default function AdminLayout({
     children,
@@ -13,10 +14,10 @@ export default function AdminLayout({
     const [isLoading, setIsLoading] = useState(true);
 
     useEffect(() => {
-        const token = localStorage.getItem("token");
-        const user = JSON.parse(localStorage.getItem("user") || "{}");
+        const token = getAuthToken();
+        const user = getStoredUser();
 
-        if (!token || user.role !== "admin") {
+        if (!token || user?.role !== "admin") {
             router.push("/login");
         } else {
             setIsLoading(false);

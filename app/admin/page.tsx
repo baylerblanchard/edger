@@ -2,8 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Users, User, Briefcase, CheckCircle, DollarSign, Activity } from "lucide-react";
+import { Users, User, Briefcase, CheckCircle, DollarSign, Activity, FileText } from "lucide-react";
 import { StatsCard } from "@/components/stats-card";
+import { apiFetch } from "@/lib/api";
 
 interface DashboardStats {
     total_users: number;
@@ -23,20 +24,13 @@ export default function AdminDashboard() {
     useEffect(() => {
         const fetchStats = async () => {
             try {
-                const token = localStorage.getItem("token");
-                const res = await fetch("http://localhost:3001/admin/stats", {
-                    headers: {
-                        Authorization: `Bearer ${token}`,
-                    },
-                });
+                const res = await apiFetch("/admin/stats");
 
                 if (res.ok) {
                     const data = await res.json();
                     setStats(data);
-                } else {
-                    if (res.status === 401 || res.status === 403) {
-                        // double check auth failure
-                    }
+                } else if (res.status === 403) {
+                    router.push("/dashboard");
                 }
             } catch (error) {
                 console.error("Failed to fetch stats", error);
@@ -46,14 +40,14 @@ export default function AdminDashboard() {
         };
 
         fetchStats();
-    }, []);
+    }, [router]);
 
     if (loading) {
-        return <div>Loading dashboard...</div>;
+        return <div className="text-muted-foreground">Loading dashboard...</div>;
     }
 
     if (!stats) {
-        return <div>Failed to load stats.</div>;
+        return <div className="text-muted-foreground">Failed to load stats.</div>;
     }
 
     return (
@@ -93,16 +87,8 @@ export default function AdminDashboard() {
             </div>
 
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-                <StatsCard
-                    title="Homeowners"
-                    value={stats.total_homeowners}
-                    icon={User}
-                />
-                <StatsCard
-                    title="Providers"
-                    value={stats.total_providers}
-                    icon={Briefcase}
-                />
+                <StatsCard title="Homeowners" value={stats.total_homeowners} icon={User} />
+                <StatsCard title="Providers" value={stats.total_providers} icon={Briefcase} />
                 <StatsCard
                     title="Total Requests"
                     value={stats.total_requests}
@@ -113,5 +99,3 @@ export default function AdminDashboard() {
         </div>
     );
 }
-
-import { FileText } from "lucide-react";

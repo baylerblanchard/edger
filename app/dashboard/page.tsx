@@ -5,18 +5,18 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { MapPin, Calendar, Clock, CheckCircle2, Leaf, Star, User as UserIcon, Mail } from "lucide-react";
+import { MapPin, Calendar, Clock, Leaf, Star, User as UserIcon, Mail, CreditCard, MessageCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { ReviewDialog } from "@/components/review-dialog";
 import { PaymentModal } from "@/components/payment-modal";
 import { ChatDialog } from "@/components/chat-dialog";
 import { NotificationsMenu } from "@/components/notifications-menu";
-import { CreditCard, MessageCircle } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { apiFetch, clearAuthSession, getAuthToken, getCurrentUserId, getStoredUser } from "@/lib/api";
 
 interface Request {
     id: number;
@@ -25,35 +25,38 @@ interface Request {
     scheduled_date: string;
     status: string;
     provider_id?: number;
+    after_picture_url?: string | null;
+    before_picture_url?: string | null;
     review?: {
         id: number;
         rating: number;
     };
     price?: string;
-    payment_status?: 'pending' | 'paid';
+    payment_status?: "pending" | "paid";
 }
 
-// Helper to decode JWT to get user ID
-const parseJwt = (token: string) => {
-    try {
-        return JSON.parse(atob(token.split('.')[1]));
-    } catch (e) {
-        return null;
-    }
-};
+interface UserProfile {
+    id: number;
+    email: string;
+    role: string;
+    created_at: string;
+    profile_picture_url?: string | null;
+}
 
 export default function DashboardPage() {
     const router = useRouter();
     const [requests, setRequests] = useState<Request[]>([]);
     const [isLoading, setIsLoading] = useState(true);
+    const [errorMessage, setErrorMessage] = useState<string | null>(null);
     const [clientSecret, setClientSecret] = useState<string | null>(null);
     const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
     const [payingRequestId, setPayingRequestId] = useState<number | null>(null);
 
     // Active tab and profile states
     const [activeTab, setActiveTab] = useState("requests");
-    const [profileUser, setProfileUser] = useState<any>(null);
+    const [profileUser, setProfileUser] = useState<UserProfile | null>(null);
     const [profileUploading, setProfileUploading] = useState(false);
+    const [profileStatus, setProfileStatus] = useState<{ type: "success" | "error"; text: string } | null>(null);
     const [selectedFile, setSelectedFile] = useState<File | null>(null);
     const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
@@ -67,20 +70,56 @@ export default function DashboardPage() {
         setIsChatOpen(true);
     };
 
-    const handlePay = async (request: Request) => {
-        setPayingRequestId(request.id);
-        const token = localStorage.getItem("token");
-        if (!token) return;
+    const fetchRequests = useCallback(async () => {
+        const userId = getCurrentUserId();
+        if (!userId) return;
 
-        const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
         try {
-            const res = await fetch(`${apiUrl}/payments`, {
+            const res = await apiFetch(`/service_requests?user_id=${userId}`);
+            if (res.ok) {
+                const data = await res.json();
+                setRequests(data || []);
+            }
+        } catch (err) {
+            console.error("Failed to fetch requests:", err);
+            setErrorMessage("Could not load your service requests.");
+        } finally {
+            setIsLoading(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        const token = getAuthToken();
+        const userId = getCurrentUserId();
+        if (!token || !userId) {
+            router.push("/login");
+            return;
+        }
+
+        const user = getStoredUser();
+        if (user?.role === "provider") {
+            router.push("/provider");
+            return;
+        }
+
+        setCurrentUserId(userId);
+        fetchRequests();
+
+        apiFetch(`/users/${userId}`)
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data) => {
+                if (data) setProfileUser(data);
+            })
+            .catch((err) => console.error("Failed to fetch profile user:", err));
+    }, [router, fetchRequests]);
+
+    const handlePay = async (request: Request) => {
+        setErrorMessage(null);
+        setPayingRequestId(request.id);
+        try {
+            const res = await apiFetch("/payments", {
                 method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    "Authorization": `Bearer ${token}`
-                },
-                body: JSON.stringify({ service_request_id: request.id })
+                body: JSON.stringify({ service_request_id: request.id }),
             });
 
             if (res.ok) {
@@ -88,45 +127,43 @@ export default function DashboardPage() {
                 setClientSecret(data.clientSecret);
                 setIsPaymentModalOpen(true);
             } else {
-                console.error("Failed to initiate payment");
+                const err = await res.json().catch(() => ({}));
+                setErrorMessage(err.error || "Failed to initiate payment.");
             }
         } catch (err) {
             console.error("Error initiating payment:", err);
+            setErrorMessage("Error initiating payment.");
         }
     };
 
-    const handlePaymentSuccess = async () => {
+    const handlePaymentSuccess = async (paymentIntentId: string) => {
         if (!payingRequestId) return;
-        const token = localStorage.getItem("token");
-        if (!token) return;
 
-        const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
         try {
-            const res = await fetch(`${apiUrl}/payments/confirm`, {
+            const res = await apiFetch("/payments/confirm", {
                 method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    "Authorization": `Bearer ${token}`
-                },
-                body: JSON.stringify({ service_request_id: payingRequestId })
+                body: JSON.stringify({
+                    service_request_id: payingRequestId,
+                    payment_intent_id: paymentIntentId,
+                }),
             });
 
             if (res.ok) {
-                 setIsPaymentModalOpen(false);
-                 setClientSecret(null);
-                 setPayingRequestId(null);
-                 fetchRequests();
-             } else {
-                console.error("Failed to confirm payment on backend");
+                setIsPaymentModalOpen(false);
+                setClientSecret(null);
+                setPayingRequestId(null);
+                await fetchRequests();
+            } else {
+                setErrorMessage("Payment processed, but status confirmation failed.");
             }
         } catch (err) {
             console.error("Error confirming payment:", err);
+            setErrorMessage("Error confirming payment status.");
         }
     };
 
     const handleLogout = () => {
-        localStorage.removeItem("token");
-        localStorage.removeItem("user");
+        clearAuthSession();
         router.push("/login");
     };
 
@@ -135,6 +172,7 @@ export default function DashboardPage() {
             const file = e.target.files[0];
             setSelectedFile(file);
             setPreviewUrl(URL.createObjectURL(file));
+            setProfileStatus(null);
         }
     };
 
@@ -142,19 +180,15 @@ export default function DashboardPage() {
         if (!selectedFile || !profileUser) return;
 
         setProfileUploading(true);
-        const token = localStorage.getItem("token");
+        setProfileStatus(null);
 
         try {
             const formData = new FormData();
             formData.append("user[profile_picture]", selectedFile);
 
-            const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-            const res = await fetch(`${apiUrl}/users/${profileUser.id}`, {
+            const res = await apiFetch(`/users/${profileUser.id}`, {
                 method: "PUT",
-                headers: {
-                    "Authorization": `Bearer ${token}`
-                },
-                body: formData
+                body: formData,
             });
 
             if (res.ok) {
@@ -162,94 +196,26 @@ export default function DashboardPage() {
                 setProfileUser(updatedUser);
                 setSelectedFile(null);
                 setPreviewUrl(null);
-                alert("Profile picture updated successfully!");
+                setProfileStatus({ type: "success", text: "Profile picture updated successfully." });
             } else {
-                console.error("Upload failed");
-                alert("Failed to upload image.");
+                setProfileStatus({ type: "error", text: "Failed to upload image." });
             }
         } catch (error) {
             console.error("Error uploading", error);
+            setProfileStatus({ type: "error", text: "Error uploading image." });
         } finally {
             setProfileUploading(false);
         }
     };
 
-    const fetchRequests = useCallback(async () => {
-        const token = localStorage.getItem("token");
-        if (!token) return;
-
-        const decoded = parseJwt(token);
-        if (!decoded?.user_id) return;
-
-        const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-        try {
-            const res = await fetch(`${apiUrl}/service_requests?user_id=${decoded.user_id}`, {
-                headers: {
-                    "Authorization": `Bearer ${token}`
-                }
-            });
-            if (res.status === 401) {
-                router.push("/login");
-                return;
-            }
-            if (res.ok) {
-                const data = await res.json();
-                setRequests(data || []);
-            }
-        } catch (err) {
-            console.error("Failed to fetch requests:", err);
-        } finally {
-            setIsLoading(false);
-        }
-    }, [router]);
-
-    useEffect(() => {
-        const token = localStorage.getItem("token");
-        if (!token) {
-            router.push("/login");
-            return;
-        }
-
-        const user = JSON.parse(localStorage.getItem("user") || "{}");
-        if (user.role === "provider") {
-            router.push("/provider");
-            return;
-        }
-
-        const decoded = parseJwt(token);
-        if (!decoded?.user_id) {
-            router.push("/login");
-            return;
-        }
-
-        const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-        
-        // Fetch service requests
-        fetchRequests();
-
-        // Fetch user profile
-        fetch(`${apiUrl}/users/${decoded.user_id}`, {
-            headers: {
-                "Authorization": `Bearer ${token}`
-            }
-        })
-            .then(res => res.json())
-            .then(data => {
-                setProfileUser(data);
-            })
-            .catch(err => console.error("Failed to fetch profile user:", err));
-
-        // Set current user ID
-        if (decoded?.user_id) setCurrentUserId(decoded.user_id);
-
-    }, [router, fetchRequests]);
-
     const getStatusBadge = (status: string) => {
         switch (status) {
-            case 'completed':
+            case "completed":
                 return <Badge className="bg-green-600 hover:bg-green-700">Completed</Badge>;
-            case 'accepted':
+            case "accepted":
                 return <Badge className="bg-blue-600 hover:bg-blue-700">Accepted</Badge>;
+            case "cancelled":
+                return <Badge variant="destructive">Cancelled</Badge>;
             default:
                 return <Badge variant="secondary">Pending</Badge>;
         }
@@ -260,9 +226,10 @@ export default function DashboardPage() {
             <header className="bg-white dark:bg-card border-b sticky top-0 z-10">
                 <div className="container flex h-16 items-center justify-between">
                     <Link href="/" className="flex items-center gap-2 font-bold text-xl text-primary">
+                        <Leaf className="h-5 w-5" />
                         <span>Edger</span>
                     </Link>
-                    <div className="flex items-center gap-4">
+                    <div className="flex items-center gap-2 sm:gap-4">
                         <ThemeToggle />
                         <NotificationsMenu />
                         <Button size="sm" variant="ghost" onClick={() => setActiveTab("profile")}>
@@ -287,30 +254,44 @@ export default function DashboardPage() {
 
                     <TabsContent value="requests">
                         <h1 className="text-2xl font-bold mb-6">My Requests</h1>
+                        {errorMessage && (
+                            <div className="mb-4 rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+                                {errorMessage}
+                            </div>
+                        )}
                         {isLoading ? (
-                            <div className="text-center py-10">Loading...</div>
+                            <div className="text-center py-10 text-muted-foreground">Loading...</div>
                         ) : (
                             <div className="space-y-4">
                                 {requests.length > 0 ? (
                                     requests.map((req) => (
                                         <Card key={req.id}>
                                             <CardHeader className="pb-2">
-                                                <div className="flex justify-between items-start">
+                                                <div className="flex justify-between items-start gap-4">
                                                     <div>
                                                         <CardTitle className="text-lg capitalize flex items-center gap-2">
-                                                            {req.service_type === 'mowing' ? <Leaf className="h-4 w-4 text-green-600" /> : null}
-                                                            {req.service_type === 'mowing' ? 'Lawn Mowing' : req.service_type}
+                                                            <Leaf className="h-4 w-4 text-green-600" />
+                                                            {req.service_type === "mowing"
+                                                                ? "Lawn Mowing"
+                                                                : req.service_type}
                                                         </CardTitle>
                                                         <p className="text-sm text-muted-foreground flex items-center gap-1 mt-1">
                                                             <MapPin className="h-3 w-3" /> {req.address}
                                                         </p>
                                                     </div>
                                                     <div className="text-right">
-                                                        <div className="text-lg font-bold mb-1">${req.price || 45}</div>
+                                                        <div className="text-lg font-bold mb-1">
+                                                            ${req.price || 45}
+                                                        </div>
                                                         <div className="flex flex-col items-end gap-1">
                                                             {getStatusBadge(req.status)}
-                                                            {req.payment_status === 'paid' && (
-                                                                <Badge variant="outline" className="text-green-600 border-green-600">Paid</Badge>
+                                                            {req.payment_status === "paid" && (
+                                                                <Badge
+                                                                    variant="outline"
+                                                                    className="text-green-600 border-green-600"
+                                                                >
+                                                                    Paid
+                                                                </Badge>
                                                             )}
                                                         </div>
                                                     </div>
@@ -321,7 +302,7 @@ export default function DashboardPage() {
                                                     <div className="flex items-center gap-1">
                                                         <Calendar className="h-4 w-4" /> {req.scheduled_date}
                                                     </div>
-                                                    {req.status === 'accepted' && (
+                                                    {req.status === "accepted" && (
                                                         <div className="flex items-center gap-1 text-blue-600">
                                                             <Clock className="h-4 w-4" /> Provider assigned
                                                         </div>
@@ -330,8 +311,11 @@ export default function DashboardPage() {
 
                                                 {req.after_picture_url && (
                                                     <div className="mt-4 space-y-2">
-                                                        <span className="text-xs font-semibold text-muted-foreground">Service Proof (After)</span>
+                                                        <span className="text-xs font-semibold text-muted-foreground">
+                                                            Service Proof (After)
+                                                        </span>
                                                         <div className="relative overflow-hidden rounded-lg border border-slate-200 dark:border-slate-800 max-w-md shadow-sm">
+                                                            {/* eslint-disable-next-line @next/next/no-img-element */}
                                                             <img
                                                                 src={req.after_picture_url}
                                                                 alt="Service completion proof"
@@ -341,44 +325,51 @@ export default function DashboardPage() {
                                                     </div>
                                                 )}
 
-                                                {/* Actions */}
-                                                <div className="flex justify-end gap-2 mt-4">
-                                                    {/* Chat Button (Visible for accepted/completed jobs) */}
-                                                    {(req.status === 'accepted' || req.status === 'completed') && (
-                                                        <Button size="sm" variant="secondary" onClick={() => handleChat(req.id)} className="gap-2">
+                                                <div className="flex flex-wrap items-center justify-end gap-2 mt-4">
+                                                    {(req.status === "accepted" ||
+                                                        req.status === "completed") && (
+                                                        <Button
+                                                            size="sm"
+                                                            variant="secondary"
+                                                            onClick={() => handleChat(req.id)}
+                                                            className="gap-2"
+                                                        >
                                                             <MessageCircle className="h-4 w-4" /> Message
                                                         </Button>
                                                     )}
 
-                                                    {/* Review Button */}
-                                                    {req.status === 'completed' && !req.review && (
+                                                    {req.status === "completed" && !req.review && (
                                                         <ReviewDialog
                                                             serviceRequestId={req.id}
                                                             onReviewSubmitted={fetchRequests}
                                                         />
                                                     )}
-                                                    {req.status === 'completed' && req.review && (
-                                                        <div className="mt-4 flex justify-end text-sm text-muted-foreground">
-                                                            <span className="flex items-center gap-1 text-yellow-500">
-                                                                <Star className="h-4 w-4 fill-yellow-500" /> {req.review.rating} Stars
-                                                            </span>
-                                                        </div>
+                                                    {req.status === "completed" && req.review && (
+                                                        <span className="inline-flex items-center gap-1 text-sm text-yellow-500 px-2">
+                                                            <Star className="h-4 w-4 fill-yellow-500" />{" "}
+                                                            {req.review.rating} Stars
+                                                        </span>
                                                     )}
-                                                    {req.status === 'completed' && req.payment_status !== 'paid' && (
-                                                        <div className="mt-4 flex justify-end">
-                                                            <Button onClick={() => handlePay(req)} className="gap-2">
+                                                    {req.status === "completed" &&
+                                                        req.payment_status !== "paid" && (
+                                                            <Button
+                                                                size="sm"
+                                                                onClick={() => handlePay(req)}
+                                                                className="gap-2"
+                                                            >
                                                                 <CreditCard className="h-4 w-4" /> Pay Now
                                                             </Button>
-                                                        </div>
-                                                    )}
+                                                        )}
                                                 </div>
                                             </CardContent>
                                         </Card>
                                     ))
                                 ) : (
-                                    <div className="text-center py-16 bg-white dark:bg-card rounded-lg border border-dashed">
+                                    <div className="text-center py-16 bg-card rounded-lg border border-dashed">
                                         <h3 className="text-lg font-medium">No requests yet</h3>
-                                        <p className="text-muted-foreground mb-4">Get started by booking your first service.</p>
+                                        <p className="text-muted-foreground mb-4">
+                                            Get started by booking your first service.
+                                        </p>
                                         <Link href="/request">
                                             <Button>Book Now</Button>
                                         </Link>
@@ -393,12 +384,17 @@ export default function DashboardPage() {
                             <Card>
                                 <CardHeader>
                                     <CardTitle>Profile Settings</CardTitle>
-                                    <CardDescription>Manage your account details and public profile.</CardDescription>
+                                    <CardDescription>
+                                        Manage your account details and public profile.
+                                    </CardDescription>
                                 </CardHeader>
                                 <CardContent className="space-y-6">
                                     <div className="flex flex-col items-center gap-4">
                                         <Avatar className="h-24 w-24 border-2 border-primary/10">
-                                            <AvatarImage src={previewUrl || profileUser.profile_picture_url} alt={profileUser.email} />
+                                            <AvatarImage
+                                                src={previewUrl || profileUser.profile_picture_url || undefined}
+                                                alt={profileUser.email}
+                                            />
                                             <AvatarFallback className="text-2xl bg-primary/5">
                                                 {profileUser.email?.[0]?.toUpperCase() || "U"}
                                             </AvatarFallback>
@@ -406,13 +402,30 @@ export default function DashboardPage() {
 
                                         <div className="grid w-full max-w-sm items-center gap-1.5">
                                             <Label htmlFor="picture">Profile Picture</Label>
-                                            <Input id="picture" type="file" onChange={handleFileChange} accept="image/*" />
+                                            <Input
+                                                id="picture"
+                                                type="file"
+                                                onChange={handleFileChange}
+                                                accept="image/*"
+                                            />
                                         </div>
 
                                         {selectedFile && (
                                             <Button onClick={handleUpload} disabled={profileUploading}>
                                                 {profileUploading ? "Uploading..." : "Save New Picture"}
                                             </Button>
+                                        )}
+
+                                        {profileStatus && (
+                                            <p
+                                                className={
+                                                    profileStatus.type === "success"
+                                                        ? "text-sm text-green-600 font-medium"
+                                                        : "text-sm text-destructive font-medium"
+                                                }
+                                            >
+                                                {profileStatus.text}
+                                            </p>
                                         )}
                                     </div>
 
@@ -440,7 +453,7 @@ export default function DashboardPage() {
                                 </div>
                             </Card>
                         ) : (
-                            <div className="text-center py-10">Loading profile...</div>
+                            <div className="text-center py-10 text-muted-foreground">Loading profile...</div>
                         )}
                     </TabsContent>
                 </Tabs>
@@ -459,6 +472,6 @@ export default function DashboardPage() {
                 serviceRequestId={chatRequestId}
                 currentUserId={currentUserId}
             />
-        </div >
+        </div>
     );
 }

@@ -1,7 +1,7 @@
-"use client"
+"use client";
 
-import { useState } from "react"
-import { Button } from "@/components/ui/button"
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
 import {
     Dialog,
     DialogContent,
@@ -10,10 +10,11 @@ import {
     DialogHeader,
     DialogTitle,
     DialogTrigger,
-} from "@/components/ui/dialog"
-import { Textarea } from "@/components/ui/textarea"
-import { Star } from "lucide-react"
-import { cn } from "@/lib/utils"
+} from "@/components/ui/dialog";
+import { Textarea } from "@/components/ui/textarea";
+import { Star } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { apiFetch } from "@/lib/api";
 
 interface ReviewDialogProps {
     serviceRequestId: number;
@@ -25,37 +26,38 @@ export function ReviewDialog({ serviceRequestId, onReviewSubmitted }: ReviewDial
     const [rating, setRating] = useState(0);
     const [comment, setComment] = useState("");
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [error, setError] = useState<string | null>(null);
 
     const handleSubmit = async () => {
         if (rating === 0) return;
 
         setIsSubmitting(true);
-        const token = localStorage.getItem("token");
+        setError(null);
 
         try {
-            const res = await fetch("http://localhost:3001/reviews", {
+            const res = await apiFetch("/reviews", {
                 method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    "Authorization": `Bearer ${token}`
-                },
                 body: JSON.stringify({
                     service_request_id: serviceRequestId,
                     review: {
                         rating,
-                        comment
-                    }
-                })
+                        comment,
+                    },
+                }),
             });
 
             if (res.ok) {
                 setOpen(false);
+                setRating(0);
+                setComment("");
                 onReviewSubmitted();
             } else {
-                console.error("Failed to submit review");
+                const errData = await res.json().catch(() => ({}));
+                setError(errData.error || "Failed to submit review.");
             }
-        } catch (error) {
-            console.error("Error submitting review", error);
+        } catch (err) {
+            console.error("Error submitting review", err);
+            setError("Unable to reach the server.");
         } finally {
             setIsSubmitting(false);
         }
@@ -64,13 +66,15 @@ export function ReviewDialog({ serviceRequestId, onReviewSubmitted }: ReviewDial
     return (
         <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>
-                <Button variant="outline" size="sm">Leave Review</Button>
+                <Button variant="outline" size="sm">
+                    Leave Review
+                </Button>
             </DialogTrigger>
             <DialogContent className="sm:max-w-[425px]">
                 <DialogHeader>
                     <DialogTitle>Rate your service</DialogTitle>
                     <DialogDescription>
-                        How was your experience? Your feedback helps improves the service.
+                        How was your experience? Your feedback helps improve the service.
                     </DialogDescription>
                 </DialogHeader>
                 <div className="grid gap-4 py-4">
@@ -85,7 +89,9 @@ export function ReviewDialog({ serviceRequestId, onReviewSubmitted }: ReviewDial
                                 <Star
                                     className={cn(
                                         "h-8 w-8",
-                                        star <= rating ? "fill-yellow-400 text-yellow-400" : "text-muted-foreground"
+                                        star <= rating
+                                            ? "fill-yellow-400 text-yellow-400"
+                                            : "text-muted-foreground"
                                     )}
                                 />
                             </button>
@@ -96,6 +102,7 @@ export function ReviewDialog({ serviceRequestId, onReviewSubmitted }: ReviewDial
                         value={comment}
                         onChange={(e) => setComment(e.target.value)}
                     />
+                    {error && <p className="text-sm text-destructive">{error}</p>}
                 </div>
                 <DialogFooter>
                     <Button onClick={handleSubmit} disabled={rating === 0 || isSubmitting}>
@@ -104,5 +111,5 @@ export function ReviewDialog({ serviceRequestId, onReviewSubmitted }: ReviewDial
                 </DialogFooter>
             </DialogContent>
         </Dialog>
-    )
+    );
 }
