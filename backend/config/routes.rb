@@ -6,6 +6,7 @@ Rails.application.routes.draw do
   resources :payments, only: [:create] do
     collection do
       post :confirm
+      post :confirm_in_person
       post :webhook
     end
   end

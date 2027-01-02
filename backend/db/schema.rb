@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_01_06_000000) do
+ActiveRecord::Schema[8.1].define(version: 2027_01_01_000001) do
   create_table "active_storage_attachments", force: :cascade do |t|
     t.bigint "blob_id", null: false
     t.datetime "created_at", null: false
@@ -88,6 +88,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_01_06_000000) do
     t.datetime "created_at", null: false
     t.decimal "latitude"
     t.decimal "longitude"
+    t.string "payment_method", default: "card", null: false
     t.integer "payment_status"
     t.decimal "price", precision: 10, scale: 2
     t.integer "provider_id"
@@ -97,6 +98,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_01_06_000000) do
     t.string "stripe_payment_intent_id"
     t.datetime "updated_at", null: false
     t.integer "user_id"
+    t.string "yard_size", default: "medium"
+    t.integer "yard_sqft"
   end
 
   create_table "users", force: :cascade do |t|
@@ -105,6 +108,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_01_06_000000) do
     t.string "password_digest"
     t.string "role"
     t.datetime "updated_at", null: false
+    t.string "venmo_handle"
   end
 
   add_foreign_key "active_storage_attachments", "active_storage_blobs", column: "blob_id"

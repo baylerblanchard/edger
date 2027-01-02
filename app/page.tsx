@@ -254,7 +254,7 @@ export default function Home() {
                   <MessageCircle className="h-4 w-4 text-primary" /> Direct pro messaging
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <CreditCard className="h-4 w-4 text-primary" /> Secure Stripe checkout
+                  <CreditCard className="h-4 w-4 text-primary" /> Pay via Cash, Venmo, or Card
                 </span>
               </div>
             </motion.div>
@@ -293,7 +293,7 @@ export default function Home() {
                   icon: CheckCircle2,
                   step: "03",
                   title: "Verify & Pay Securely",
-                  desc: "Review after-service photos right in your dashboard and pay securely with Stripe.",
+                  desc: "Review after-service photos right in your dashboard and pay via Cash, Venmo, or Card.",
                 },
               ].map((item, idx) => {
                 const Icon = item.icon;

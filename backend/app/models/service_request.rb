@@ -1,4 +1,7 @@
 class ServiceRequest < ApplicationRecord
+  PAYMENT_METHODS = %w[card cash venmo].freeze
+  YARD_SIZES = %w[small medium large xl custom].freeze
+
   belongs_to :user
   belongs_to :provider, class_name: 'User', optional: true
   has_one :review, dependent: :destroy
@@ -13,7 +16,11 @@ class ServiceRequest < ApplicationRecord
   validates :address, presence: true
   validates :scheduled_date, presence: true
   validates :price, numericality: { greater_than: 0 }, allow_nil: false
+  validates :payment_method, inclusion: { in: PAYMENT_METHODS }
+  validates :yard_size, inclusion: { in: YARD_SIZES }, allow_blank: true
+  validates :yard_sqft, numericality: { only_integer: true, greater_than: 0 }, allow_nil: true
 
+  before_validation :set_defaults
   before_validation :geocode_address, on: :create
 
   def before_picture_url
@@ -36,6 +43,11 @@ class ServiceRequest < ApplicationRecord
   end
 
   private
+
+  def set_defaults
+    self.payment_method = "card" if payment_method.blank?
+    self.yard_size = "medium" if yard_size.blank?
+  end
 
   def geocode_address
     if address.present? && (latitude.nil? || longitude.nil?)

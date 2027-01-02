@@ -2,9 +2,14 @@ class ServiceRequestsController < ApplicationController
   before_action :authorize_request
   before_action :set_service_request, only: %i[ show update destroy ]
 
+  SERIALIZE_INCLUDES = {
+    review: {},
+    provider: { only: [:id, :email, :venmo_handle] }
+  }.freeze
+
   # GET /service_requests
   def index
-    @service_requests = ServiceRequest.order(created_at: :desc)
+    @service_requests = ServiceRequest.includes(:review, :provider).order(created_at: :desc)
     @service_requests = @service_requests.where(status: params[:status]) if params[:status].present?
 
     if params[:provider_id].present?
@@ -17,7 +22,7 @@ class ServiceRequestsController < ApplicationController
       @service_requests = @service_requests.where(user_id: user_id)
     end
 
-    render json: @service_requests, include: :review
+    render json: @service_requests, include: SERIALIZE_INCLUDES
   end
 
   # GET /service_requests/1
@@ -29,7 +34,7 @@ class ServiceRequestsController < ApplicationController
       return render json: { error: 'Forbidden' }, status: :forbidden
     end
 
-    render json: @service_request, include: :review
+    render json: @service_request, include: SERIALIZE_INCLUDES
   end
 
   # POST /service_requests
@@ -39,7 +44,7 @@ class ServiceRequestsController < ApplicationController
     @service_request.payment_status = :pending
 
     if @service_request.save
-      render json: @service_request, status: :created, location: @service_request
+      render json: @service_request, include: SERIALIZE_INCLUDES, status: :created, location: @service_request
     else
       render json: @service_request.errors, status: :unprocessable_content
     end
@@ -98,7 +103,7 @@ class ServiceRequestsController < ApplicationController
         )
       end
 
-      render json: @service_request, include: :review
+      render json: @service_request, include: SERIALIZE_INCLUDES
     else
       render json: @service_request.errors, status: :unprocessable_content
     end
@@ -120,10 +125,34 @@ class ServiceRequestsController < ApplicationController
     end
 
     def create_service_request_params
-      params.expect(service_request: [ :service_type, :address, :scheduled_date, :price, :before_picture ])
+      params.expect(service_request: [
+        :service_type,
+        :address,
+        :scheduled_date,
+        :price,
+        :payment_method,
+        :yard_size,
+        :yard_sqft,
+        :latitude,
+        :longitude,
+        :before_picture
+      ])
     end
 
     def service_request_params
-      params.expect(service_request: [ :service_type, :status, :address, :scheduled_date, :price, :before_picture, :after_picture ])
+      params.expect(service_request: [
+        :service_type,
+        :status,
+        :address,
+        :scheduled_date,
+        :price,
+        :payment_method,
+        :yard_size,
+        :yard_sqft,
+        :latitude,
+        :longitude,
+        :before_picture,
+        :after_picture
+      ])
     end
 end

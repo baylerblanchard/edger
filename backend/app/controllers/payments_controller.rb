@@ -17,7 +17,7 @@ class PaymentsController < ApplicationController
     end
 
     if Stripe.api_key.blank?
-      return render json: { error: 'Stripe secret key is not configured on the server' }, status: :service_unavailable
+      return render json: { error: 'Stripe secret key is not configured on the server. You can pay in person with Cash or Venmo instead.' }, status: :service_unavailable
     end
 
     begin
@@ -30,7 +30,7 @@ class PaymentsController < ApplicationController
         automatic_payment_methods: { enabled: true },
       })
 
-      service_request.update!(stripe_payment_intent_id: intent.id)
+      service_request.update!(stripe_payment_intent_id: intent.id, payment_method: 'card')
 
       render json: { clientSecret: intent.client_secret, paymentIntentId: intent.id }
     rescue Stripe::StripeError => e
@@ -63,6 +63,54 @@ class PaymentsController < ApplicationController
     rescue Stripe::StripeError => e
       render json: { error: e.message }, status: :unprocessable_entity
     end
+  end
+
+  def confirm_in_person
+    service_request = ServiceRequest.find(params[:service_request_id])
+
+    is_participant = service_request.user_id == @current_user.id ||
+                     service_request.provider_id == @current_user.id ||
+                     @current_user.admin?
+    unless is_participant
+      return render json: { error: 'Not authorized' }, status: :forbidden
+    end
+
+    unless service_request.status == 'completed'
+      return render json: { error: 'Service request must be completed before marking paid' }, status: :unprocessable_entity
+    end
+
+    return render json: service_request, status: :ok if service_request.paid?
+
+    requested_method = params[:payment_method].to_s.downcase
+    method_to_use = %w[cash venmo].include?(requested_method) ? requested_method : service_request.payment_method
+    unless %w[cash venmo].include?(method_to_use)
+      return render json: { error: 'In-person confirmation requires cash or venmo payment method' }, status: :unprocessable_entity
+    end
+
+    service_request.update!(payment_method: method_to_use, payment_status: :paid)
+
+    label = method_to_use == 'venmo' ? 'Venmo' : 'Cash'
+    amount_str = format('%.2f', service_request.price)
+
+    if @current_user.id == service_request.user_id && service_request.provider.present?
+      Notification.create(
+        user: service_request.provider,
+        title: "#{label} Payment Sent",
+        message: "Homeowner marked $#{amount_str} paid via #{label} for #{service_request.address}.",
+        link: "/provider",
+        related: service_request
+      )
+    elsif @current_user.id == service_request.provider_id && service_request.user.present?
+      Notification.create(
+        user: service_request.user,
+        title: "#{label} Payment Confirmed",
+        message: "Your provider confirmed receiving $#{amount_str} via #{label} for #{service_request.address}.",
+        link: "/dashboard",
+        related: service_request
+      )
+    end
+
+    render json: service_request, status: :ok
   end
 
   def webhook

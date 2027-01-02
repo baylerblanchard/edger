@@ -1,16 +1,38 @@
 "use client";
 
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ArrowLeft, Calendar, MapPin, Check, Leaf, Scissors, Shovel } from "lucide-react";
+import {
+    ArrowLeft,
+    Calendar,
+    MapPin,
+    Check,
+    Leaf,
+    Scissors,
+    Shovel,
+    CreditCard,
+    Banknote,
+    Smartphone,
+    Map,
+    Ruler,
+    ChevronDown,
+    ChevronUp,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import { apiFetch, getAuthToken } from "@/lib/api";
 import { useToast } from "@/components/toast-provider";
+import {
+    YARD_TIERS,
+    YardSize,
+    PaymentMethod,
+    estimatePriceFromYard,
+} from "@/lib/pricing";
+import { YardEstimatorMap, YardMeasurement } from "@/components/yard-estimator-map";
 
 const DRAFT_KEY = "edger_booking_draft";
 
@@ -20,7 +42,7 @@ const SERVICES = [
         title: "Lawn Mowing",
         description: "Standard cut, trim, and cleanup.",
         icon: Leaf,
-        priceLabel: "$45",
+        priceLabel: "$45 base",
         basePrice: 45,
     },
     {
@@ -28,7 +50,7 @@ const SERVICES = [
         title: "Detail Edging",
         description: "Crisp lines along driveways and beds.",
         icon: Scissors,
-        priceLabel: "+$15",
+        priceLabel: "+$15 base",
         basePrice: 15,
     },
     {
@@ -36,8 +58,34 @@ const SERVICES = [
         title: "Weeding",
         description: "Removal of weeds from flower beds.",
         icon: Shovel,
-        priceLabel: "+$25",
+        priceLabel: "+$25 base",
         basePrice: 25,
+    },
+];
+
+const PAYMENT_OPTIONS: {
+    id: PaymentMethod;
+    label: string;
+    subtitle: string;
+    icon: typeof CreditCard;
+}[] = [
+    {
+        id: "cash",
+        label: "Cash",
+        subtitle: "Pay in person",
+        icon: Banknote,
+    },
+    {
+        id: "venmo",
+        label: "Venmo",
+        subtitle: "Direct to pro",
+        icon: Smartphone,
+    },
+    {
+        id: "card",
+        label: "Card",
+        subtitle: "Online via Stripe",
+        icon: CreditCard,
     },
 ];
 
@@ -45,6 +93,11 @@ export default function RequestServicePage() {
     const router = useRouter();
     const { toast } = useToast();
     const [selectedServices, setSelectedServices] = useState<string[]>([]);
+    const [yardSize, setYardSize] = useState<YardSize>("medium");
+    const [measuredSqft, setMeasuredSqft] = useState<number | null>(null);
+    const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(null);
+    const [showMapEstimator, setShowMapEstimator] = useState(false);
+    const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("venmo");
     const [step, setStep] = useState(1);
     const [customPrice, setCustomPrice] = useState<string | null>(null);
     const [formData, setFormData] = useState({
@@ -54,7 +107,6 @@ export default function RequestServicePage() {
     const [error, setError] = useState<string | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
 
-    // Pre-select service from ?service= query or restore saved draft
     useEffect(() => {
         if (typeof window === "undefined") return;
 
@@ -65,6 +117,10 @@ export default function RequestServicePage() {
                 if (Array.isArray(draft.selectedServices) && draft.selectedServices.length > 0) {
                     setSelectedServices(draft.selectedServices);
                 }
+                if (draft.yardSize) setYardSize(draft.yardSize);
+                if (draft.measuredSqft) setMeasuredSqft(draft.measuredSqft);
+                if (draft.coords) setCoords(draft.coords);
+                if (draft.paymentMethod) setPaymentMethod(draft.paymentMethod);
                 if (draft.formData) setFormData(draft.formData);
                 if (draft.customPrice) setCustomPrice(draft.customPrice);
                 if (draft.step) setStep(draft.step);
@@ -82,13 +138,16 @@ export default function RequestServicePage() {
         }
     }, []);
 
-    const estimatedPrice = useMemo(() => {
-        const sum = selectedServices.reduce((total, id) => {
+    const baseServiceSum = useMemo(() => {
+        return selectedServices.reduce((total, id) => {
             const svc = SERVICES.find((s) => s.id === id);
             return total + (svc?.basePrice || 0);
         }, 0);
-        return sum || 45;
     }, [selectedServices]);
+
+    const estimatedPrice = useMemo(() => {
+        return estimatePriceFromYard(baseServiceSum, yardSize, measuredSqft);
+    }, [baseServiceSum, yardSize, measuredSqft]);
 
     const effectivePrice = customPrice ?? String(estimatedPrice);
     const todayIso = new Date().toISOString().split("T")[0];
@@ -99,6 +158,27 @@ export default function RequestServicePage() {
         );
         setCustomPrice(null);
     };
+
+    const handleSelectTier = (tier: YardSize) => {
+        setYardSize(tier);
+        setMeasuredSqft(null);
+        setCustomPrice(null);
+    };
+
+    const handleMapMeasure = useCallback((measurement: YardMeasurement | null) => {
+        if (measurement) {
+            setMeasuredSqft(measurement.sqft);
+            setYardSize(measurement.tier);
+            setCoords({ latitude: measurement.latitude, longitude: measurement.longitude });
+            setCustomPrice(null);
+        } else {
+            setMeasuredSqft(null);
+        }
+    }, []);
+
+    const handleAddressPin = useCallback((pin: { latitude: number; longitude: number }) => {
+        setCoords(pin);
+    }, []);
 
     const handleNext = () => {
         setError(null);
@@ -117,7 +197,16 @@ export default function RequestServicePage() {
             try {
                 sessionStorage.setItem(
                     DRAFT_KEY,
-                    JSON.stringify({ selectedServices, formData, customPrice, step: 2 })
+                    JSON.stringify({
+                        selectedServices,
+                        yardSize,
+                        measuredSqft,
+                        coords,
+                        paymentMethod,
+                        formData,
+                        customPrice,
+                        step: 2,
+                    })
                 );
             } catch {
                 // ignore storage quota errors
@@ -144,16 +233,26 @@ export default function RequestServicePage() {
                 .map((id) => SERVICES.find((s) => s.id === id)?.title || id)
                 .join(", ");
 
+            const payload: Record<string, unknown> = {
+                service_type: selectedServices.length === 1 ? selectedServices[0] : serviceLabel,
+                address: formData.address.trim(),
+                scheduled_date: formData.date,
+                price: numericPrice,
+                payment_method: paymentMethod,
+                yard_size: yardSize,
+            };
+
+            if (measuredSqft && measuredSqft > 0) {
+                payload.yard_sqft = measuredSqft;
+            }
+            if (coords) {
+                payload.latitude = coords.latitude;
+                payload.longitude = coords.longitude;
+            }
+
             const res = await apiFetch("/service_requests", {
                 method: "POST",
-                body: JSON.stringify({
-                    service_request: {
-                        service_type: selectedServices.length === 1 ? selectedServices[0] : serviceLabel,
-                        address: formData.address.trim(),
-                        scheduled_date: formData.date,
-                        price: numericPrice,
-                    },
-                }),
+                body: JSON.stringify({ service_request: payload }),
             });
 
             if (res.ok) {
@@ -176,7 +275,7 @@ export default function RequestServicePage() {
 
     return (
         <div className="min-h-screen bg-slate-50 dark:bg-background py-8 px-4">
-            <div className="container max-w-lg mx-auto">
+            <div className="container max-w-xl mx-auto">
                 <div className="mb-6 flex items-center gap-2 text-sm text-muted-foreground">
                     <Link href="/" className="hover:text-primary flex items-center gap-1">
                         <ArrowLeft className="h-4 w-4" /> Back to Home
@@ -187,62 +286,114 @@ export default function RequestServicePage() {
                     <CardHeader>
                         <CardTitle className="font-display">Book a Service</CardTitle>
                         <CardDescription>
-                            Step {step} of 2: {step === 1 ? "Choose Services" : "Property & Schedule Details"}
+                            Step {step} of 2:{" "}
+                            {step === 1
+                                ? "Choose Services & Yard Size"
+                                : "Location, Map Estimator & Payment"}
                         </CardDescription>
                     </CardHeader>
                     <CardContent className="space-y-6">
                         {step === 1 && (
-                            <div className="grid gap-4">
-                                {SERVICES.map((service) => {
-                                    const Icon = service.icon;
-                                    const isSelected = selectedServices.includes(service.id);
-                                    return (
-                                        <div
-                                            key={service.id}
-                                            onClick={() => toggleService(service.id)}
-                                            className={cn(
-                                                "flex items-start space-x-4 rounded-lg border p-4 cursor-pointer transition-colors hover:bg-muted/60",
-                                                isSelected
-                                                    ? "border-primary bg-green-50 dark:bg-green-900/20"
-                                                    : "bg-card"
-                                            )}
-                                        >
+                            <div className="space-y-6">
+                                <div className="grid gap-3">
+                                    {SERVICES.map((service) => {
+                                        const Icon = service.icon;
+                                        const isSelected = selectedServices.includes(service.id);
+                                        return (
                                             <div
+                                                key={service.id}
+                                                onClick={() => toggleService(service.id)}
                                                 className={cn(
-                                                    "p-2 rounded-full",
+                                                    "flex items-start space-x-4 rounded-lg border p-4 cursor-pointer transition-colors hover:bg-muted/60",
                                                     isSelected
-                                                        ? "bg-primary text-primary-foreground"
-                                                        : "bg-muted"
+                                                        ? "border-primary bg-green-50 dark:bg-green-900/20"
+                                                        : "bg-card"
                                                 )}
                                             >
-                                                <Icon className="h-5 w-5" />
-                                            </div>
-                                            <div className="flex-1 space-y-1">
-                                                <div className="flex items-center justify-between">
-                                                    <p className="font-medium leading-none">{service.title}</p>
-                                                    <span className="text-sm font-semibold">
-                                                        {service.priceLabel}
-                                                    </span>
+                                                <div
+                                                    className={cn(
+                                                        "p-2 rounded-full",
+                                                        isSelected
+                                                            ? "bg-primary text-primary-foreground"
+                                                            : "bg-muted"
+                                                    )}
+                                                >
+                                                    <Icon className="h-5 w-5" />
                                                 </div>
-                                                <p className="text-sm text-muted-foreground">
-                                                    {service.description}
-                                                </p>
+                                                <div className="flex-1 space-y-1">
+                                                    <div className="flex items-center justify-between">
+                                                        <p className="font-medium leading-none">
+                                                            {service.title}
+                                                        </p>
+                                                        <span className="text-sm font-semibold">
+                                                            {service.priceLabel}
+                                                        </span>
+                                                    </div>
+                                                    <p className="text-sm text-muted-foreground">
+                                                        {service.description}
+                                                    </p>
+                                                </div>
+                                                {isSelected && <Check className="h-5 w-5 text-primary" />}
                                             </div>
-                                            {isSelected && <Check className="h-5 w-5 text-primary" />}
-                                        </div>
-                                    );
-                                })}
+                                        );
+                                    })}
+                                </div>
+
+                                <div className="space-y-2.5">
+                                    <div className="flex items-center justify-between">
+                                        <Label className="flex items-center gap-1.5">
+                                            <Ruler className="h-4 w-4 text-primary" /> Estimated Yard Size
+                                        </Label>
+                                        <span className="text-xs text-muted-foreground">
+                                            Or trace exact lawn on Step 2
+                                        </span>
+                                    </div>
+                                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                        {YARD_TIERS.map((tier) => {
+                                            const active = yardSize === tier.id;
+                                            return (
+                                                <button
+                                                    key={tier.id}
+                                                    type="button"
+                                                    onClick={() => handleSelectTier(tier.id)}
+                                                    className={cn(
+                                                        "rounded-lg border p-2.5 text-left transition-all",
+                                                        active
+                                                            ? "border-primary bg-primary/10 ring-1 ring-primary/30"
+                                                            : "bg-card hover:bg-muted/60"
+                                                    )}
+                                                >
+                                                    <div className="font-semibold text-sm">{tier.label}</div>
+                                                    <div className="text-[11px] text-muted-foreground">
+                                                        {tier.subtitle}
+                                                    </div>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+
                                 {selectedServices.length > 0 && (
-                                    <div className="flex items-center justify-between rounded-md bg-muted/50 px-4 py-2 text-sm">
-                                        <span className="text-muted-foreground">Estimated total</span>
-                                        <span className="font-bold text-primary">${estimatedPrice}</span>
+                                    <div className="flex items-center justify-between rounded-lg bg-primary/10 border border-primary/20 px-4 py-3 text-sm">
+                                        <div>
+                                            <span className="font-medium text-foreground">
+                                                Estimated price
+                                            </span>
+                                            <span className="block text-xs text-muted-foreground capitalize">
+                                                {yardSize} yard · {selectedServices.length} service
+                                                {selectedServices.length > 1 ? "s" : ""}
+                                            </span>
+                                        </div>
+                                        <span className="font-display text-xl font-bold text-primary">
+                                            ${estimatedPrice}
+                                        </span>
                                     </div>
                                 )}
                             </div>
                         )}
 
                         {step === 2 && (
-                            <div className="space-y-4">
+                            <div className="space-y-5">
                                 <div className="space-y-2">
                                     <Label htmlFor="address">Property Address</Label>
                                     <div className="relative">
@@ -259,41 +410,128 @@ export default function RequestServicePage() {
                                         />
                                     </div>
                                 </div>
+
+                                {/* Interactive Satellite Yard Estimator */}
                                 <div className="space-y-2">
-                                    <Label htmlFor="date">Preferred Date</Label>
-                                    <div className="relative">
-                                        <Calendar className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                                        <Input
-                                            id="date"
-                                            type="date"
-                                            min={todayIso}
-                                            className="pl-9"
-                                            required
-                                            value={formData.date}
-                                            onChange={(e) =>
-                                                setFormData({ ...formData, date: e.target.value })
-                                            }
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        className="w-full justify-between"
+                                        onClick={() => setShowMapEstimator((prev) => !prev)}
+                                    >
+                                        <span className="flex items-center gap-2">
+                                            <Map className="h-4 w-4 text-primary" />
+                                            {measuredSqft
+                                                ? `Lawn Traced: ${measuredSqft.toLocaleString()} sq ft (${yardSize.toUpperCase()})`
+                                                : "Measure My Yard on Satellite Map (Optional)"}
+                                        </span>
+                                        {showMapEstimator ? (
+                                            <ChevronUp className="h-4 w-4 text-muted-foreground" />
+                                        ) : (
+                                            <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                                        )}
+                                    </Button>
+
+                                    {showMapEstimator && (
+                                        <YardEstimatorMap
+                                            address={formData.address}
+                                            onMeasure={handleMapMeasure}
+                                            onAddressPin={handleAddressPin}
                                         />
+                                    )}
+                                </div>
+
+                                <div className="grid sm:grid-cols-2 gap-4">
+                                    <div className="space-y-2">
+                                        <Label htmlFor="date">Preferred Date</Label>
+                                        <div className="relative">
+                                            <Calendar className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+                                            <Input
+                                                id="date"
+                                                type="date"
+                                                min={todayIso}
+                                                className="pl-9"
+                                                required
+                                                value={formData.date}
+                                                onChange={(e) =>
+                                                    setFormData({ ...formData, date: e.target.value })
+                                                }
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div className="space-y-2">
+                                        <Label htmlFor="price">Offer Price ($)</Label>
+                                        <div className="relative">
+                                            <span className="absolute left-3 top-2.5 text-muted-foreground">
+                                                $
+                                            </span>
+                                            <Input
+                                                id="price"
+                                                type="number"
+                                                min={1}
+                                                className="pl-8"
+                                                placeholder={String(estimatedPrice)}
+                                                value={effectivePrice}
+                                                onChange={(e) => setCustomPrice(e.target.value)}
+                                            />
+                                        </div>
+                                        <p className="text-[11px] text-muted-foreground">
+                                            Suggested: ${estimatedPrice}{" "}
+                                            {measuredSqft
+                                                ? `(from ${measuredSqft.toLocaleString()} sq ft)`
+                                                : `(${yardSize} yard)`}
+                                        </p>
                                     </div>
                                 </div>
-                                <div className="space-y-2">
-                                    <Label htmlFor="price">Offer Price ($)</Label>
-                                    <div className="relative">
-                                        <span className="absolute left-3 top-2.5 text-muted-foreground">$</span>
-                                        <Input
-                                            id="price"
-                                            type="number"
-                                            min={1}
-                                            className="pl-8"
-                                            placeholder={String(estimatedPrice)}
-                                            value={effectivePrice}
-                                            onChange={(e) => setCustomPrice(e.target.value)}
-                                        />
+
+                                {/* Payment Method Picker */}
+                                <div className="space-y-2.5">
+                                    <Label>How would you like to pay after completion?</Label>
+                                    <div className="grid grid-cols-3 gap-2.5">
+                                        {PAYMENT_OPTIONS.map((option) => {
+                                            const Icon = option.icon;
+                                            const active = paymentMethod === option.id;
+                                            return (
+                                                <button
+                                                    key={option.id}
+                                                    type="button"
+                                                    onClick={() => setPaymentMethod(option.id)}
+                                                    className={cn(
+                                                        "flex flex-col items-center text-center rounded-lg border p-3 transition-all",
+                                                        active
+                                                            ? "border-primary bg-primary/10 ring-1 ring-primary/30"
+                                                            : "bg-card hover:bg-muted/60"
+                                                    )}
+                                                >
+                                                    <Icon
+                                                        className={cn(
+                                                            "h-5 w-5 mb-1.5",
+                                                            active
+                                                                ? "text-primary"
+                                                                : "text-muted-foreground"
+                                                        )}
+                                                    />
+                                                    <span className="text-sm font-semibold">
+                                                        {option.label}
+                                                    </span>
+                                                    <span className="text-[11px] text-muted-foreground">
+                                                        {option.subtitle}
+                                                    </span>
+                                                </button>
+                                            );
+                                        })}
                                     </div>
                                     <p className="text-xs text-muted-foreground">
-                                        Estimated total for your selected services: ${estimatedPrice}. You can adjust this offer.
+                                        {paymentMethod === "cash" &&
+                                            "No online fees — pay your provider in cash once the job is done."}
+                                        {paymentMethod === "venmo" &&
+                                            "No platform fees — send directly to your provider's Venmo once completed."}
+                                        {paymentMethod === "card" &&
+                                            "Pay online by credit/debit card through Stripe once completed."}
                                     </p>
                                 </div>
+
                                 {error && <p className="text-sm text-destructive font-medium">{error}</p>}
                             </div>
                         )}

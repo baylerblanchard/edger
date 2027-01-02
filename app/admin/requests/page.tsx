@@ -11,12 +11,17 @@ import {
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { apiFetch } from "@/lib/api";
+import { formatPaymentMethodLabel, formatYardLabel } from "@/lib/pricing";
 
 interface ServiceRequest {
     id: number;
     service_type: string;
     status: string;
     price: string;
+    payment_method?: string;
+    payment_status?: string;
+    yard_size?: string | null;
+    yard_sqft?: number | null;
     user: { email: string };
     provider?: { email: string };
     created_at: string;
@@ -48,7 +53,7 @@ export default function RequestsPage() {
 
     return (
         <div className="space-y-6">
-            <h2 className="text-3xl font-bold tracking-tight">Service Requests</h2>
+            <h2 className="font-display text-3xl font-bold tracking-tight">Service Requests</h2>
 
             <div className="rounded-md border overflow-x-auto">
                 <Table>
@@ -56,7 +61,9 @@ export default function RequestsPage() {
                         <TableRow>
                             <TableHead>ID</TableHead>
                             <TableHead>Service</TableHead>
+                            <TableHead>Yard</TableHead>
                             <TableHead>Status</TableHead>
+                            <TableHead>Payment</TableHead>
                             <TableHead>Price</TableHead>
                             <TableHead>Homeowner</TableHead>
                             <TableHead>Provider</TableHead>
@@ -68,6 +75,9 @@ export default function RequestsPage() {
                             <TableRow key={req.id}>
                                 <TableCell>{req.id}</TableCell>
                                 <TableCell className="capitalize">{req.service_type}</TableCell>
+                                <TableCell className="text-xs text-muted-foreground">
+                                    {formatYardLabel(req.yard_size, req.yard_sqft) || "-"}
+                                </TableCell>
                                 <TableCell>
                                     <Badge
                                         variant={
@@ -80,6 +90,16 @@ export default function RequestsPage() {
                                     >
                                         {req.status}
                                     </Badge>
+                                </TableCell>
+                                <TableCell>
+                                    <div className="flex items-center gap-1.5">
+                                        <Badge variant="outline">
+                                            {formatPaymentMethodLabel(req.payment_method)}
+                                        </Badge>
+                                        {req.payment_status === "paid" && (
+                                            <Badge className="bg-green-600 hover:bg-green-600">Paid</Badge>
+                                        )}
+                                    </div>
                                 </TableCell>
                                 <TableCell>${req.price}</TableCell>
                                 <TableCell>{req.user.email}</TableCell>

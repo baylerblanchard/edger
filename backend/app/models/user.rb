@@ -10,6 +10,7 @@ class User < ApplicationRecord
 
   validates :email, presence: true, uniqueness: { case_sensitive: false }
   validates :password, presence: true, length: { minimum: 6 }, if: -> { new_record? || !password.nil? }
+  before_validation :normalize_venmo_handle
 
   scope :homeowners, -> { where(role: 'homeowner') }
   scope :providers, -> { where(role: 'provider') }
@@ -37,5 +38,13 @@ class User < ApplicationRecord
 
   def is_admin?
     admin?
+  end
+
+  private
+
+  def normalize_venmo_handle
+    return if venmo_handle.nil?
+    cleaned = venmo_handle.to_s.strip.sub(/\A@+/, "")
+    self.venmo_handle = cleaned.presence
   end
 end

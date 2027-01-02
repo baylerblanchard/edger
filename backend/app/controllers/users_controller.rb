@@ -65,7 +65,7 @@ class UsersController < ApplicationController
     end
 
     def user_params
-      permitted = [:email, :password, :profile_picture]
+      permitted = [:email, :password, :profile_picture, :venmo_handle]
       permitted << :role if @current_user&.admin?
       params.expect(user: permitted)
     end
